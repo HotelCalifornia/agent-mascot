@@ -108,7 +108,7 @@ export class VrmController {
         bone: obj,
         restQuat: obj.quaternion.clone(),
         localAxis,
-        maxLift: 1.38 * frontWeight,
+        maxLift: 1.12 * frontWeight,
       });
       liftedRoots.add(obj);
     });
@@ -284,6 +284,23 @@ export class VrmController {
     return true;
   }
 
+  public getStoolAnchor(out: THREE.Vector3): {
+    active: boolean;
+    seatHeight: number;
+  } {
+    const active = this.seatProgress > 0.08;
+    const hips = this.vrm.humanoid?.getNormalizedBoneNode(VRMHumanBoneName.Hips);
+    if (!hips) {
+      out.set(0, 0, -0.02);
+      return { active, seatHeight: 0.26 };
+    }
+    const hipsWorld = new THREE.Vector3();
+    hips.getWorldPosition(hipsWorld);
+    out.set(hipsWorld.x, 0, hipsWorld.z - 0.03);
+    const seatHeight = Math.max(0.14, hipsWorld.y - 0.04);
+    return { active, seatHeight };
+  }
+
   public update(delta: number, worldGazeTarget?: THREE.Vector3 | null) {
     this.elapsed += delta;
     const t = this.elapsed;
@@ -369,7 +386,7 @@ export class VrmController {
 
     const hips = this.vrm.humanoid?.getNormalizedBoneNode(VRMHumanBoneName.Hips);
     if (hips && this.baseHipsY !== null) {
-      const sitDrop = Math.min(0.45, this.baseHipsY * 0.58);
+      const sitDrop = Math.min(0.18, this.baseHipsY * 0.24);
       hips.position.y = THREE.MathUtils.lerp(
         hips.position.y,
         this.baseHipsY - sitDrop * hipEnv,
@@ -381,12 +398,12 @@ export class VrmController {
       this.state === "idle" && this.activeFidget === "lookAtTail";
 
     if (seatP > 0.001) {
-      this.setBoneRotation(VRMHumanBoneName.Hips, -0.22 * hipEnv, 0, 0, k);
-      this.setBoneRotation(VRMHumanBoneName.LeftUpperLeg, -1.06 * legEnv, 0, 0.18 * legEnv, k);
-      this.setBoneRotation(VRMHumanBoneName.RightUpperLeg, -1.06 * legEnv, 0, -0.18 * legEnv, k);
-      const footSwing = seatP >= 0.99 ? Math.sin(t * 2.2) * 0.05 : 0;
-      this.setBoneRotation(VRMHumanBoneName.LeftLowerLeg, 0.12 * legEnv + footSwing, 0, 0, k);
-      this.setBoneRotation(VRMHumanBoneName.RightLowerLeg, 0.12 * legEnv - footSwing, 0, 0, k);
+      this.setBoneRotation(VRMHumanBoneName.Hips, -0.14 * hipEnv, 0, 0, k);
+      this.setBoneRotation(VRMHumanBoneName.LeftUpperLeg, -0.92 * legEnv, 0, 0.14 * legEnv, k);
+      this.setBoneRotation(VRMHumanBoneName.RightUpperLeg, -0.92 * legEnv, 0, -0.14 * legEnv, k);
+      const footSwing = seatP >= 0.99 ? Math.sin(t * 2.2) * 0.06 : 0;
+      this.setBoneRotation(VRMHumanBoneName.LeftLowerLeg, 1.02 * legEnv + footSwing, 0, 0, k);
+      this.setBoneRotation(VRMHumanBoneName.RightLowerLeg, 1.02 * legEnv - footSwing, 0, 0, k);
     } else if (!isLookingAtTail) {
       this.setBoneRotation(VRMHumanBoneName.Hips, 0, 0, 0, k);
       this.setBoneRotation(VRMHumanBoneName.LeftUpperLeg, 0, 0, 0, k);

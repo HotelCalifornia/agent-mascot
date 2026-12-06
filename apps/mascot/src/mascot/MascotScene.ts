@@ -3,6 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { MascotState } from "@agent-mascot/protocol";
 import { FallbackAvatar } from "./FallbackAvatar";
 import { HoloKeyboard } from "./HoloKeyboard";
+import { HoloStool } from "./HoloStool";
 import { VrmController } from "./VrmController";
 import { subscribeCursorPosition } from "../bridge/eventClient";
 
@@ -16,6 +17,7 @@ export class MascotScene {
   private fallback: FallbackAvatar | null = null;
   private vrmController: VrmController | null = null;
   private readonly holoKeyboard = new HoloKeyboard();
+  private readonly holoStool = new HoloStool();
   private currentState: MascotState = "idle";
   private rafId = 0;
   private mouseNdc = new THREE.Vector2(0, 0);
@@ -63,6 +65,7 @@ export class MascotScene {
     this.fallback = new FallbackAvatar();
     this.scene.add(this.fallback.group);
     this.scene.add(this.holoKeyboard.group);
+    this.scene.add(this.holoStool.group);
     this.frameObject(this.fallback.group);
     this.holoKeyboard.alignToAvatar(this.fallback.group);
 
@@ -208,6 +211,19 @@ export class MascotScene {
         }
       }
       this.holoKeyboard.update(delta);
+
+      if (this.vrmController) {
+        const stoolAnchor = new THREE.Vector3();
+        const stoolInfo = this.vrmController.getStoolAnchor(stoolAnchor);
+        this.holoStool.setActive(stoolInfo.active);
+        if (stoolInfo.active) {
+          this.holoStool.group.position.lerp(stoolAnchor, Math.min(1, delta * 10));
+        }
+        this.holoStool.update(delta, stoolInfo.seatHeight);
+      } else {
+        this.holoStool.setActive(false);
+        this.holoStool.update(delta);
+      }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
     };
