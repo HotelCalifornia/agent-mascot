@@ -114,7 +114,17 @@ body,
 .model-menu {
   margin-top: 0;
   margin-bottom: 6px;
-  max-height: 135px;
+  max-height: 150px;
+}
+
+.model-group-header {
+  padding: 4px 7px 2px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.42);
+  flex-shrink: 0;
 }
 
 .context-ring {

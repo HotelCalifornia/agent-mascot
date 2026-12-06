@@ -176,10 +176,15 @@ if (isBubbleMode) {
         );
         if (models.length === 0) return;
         modelMenu.innerHTML = "";
-        for (const m of models) {
-          const isCurrent =
-            lastKnownModel?.id === m.id &&
-            lastKnownModel?.providerID === m.providerID;
+
+        const isCurrentModel = (m: { id: string; providerID: string }) =>
+          lastKnownModel?.id === m.id &&
+          lastKnownModel?.providerID === m.providerID;
+
+        const appendModelBtn = (
+          m: { id: string; providerID: string; name?: string },
+          isCurrent: boolean,
+        ) => {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = `command-item${isCurrent ? " active" : ""}`;
@@ -207,6 +212,43 @@ if (isBubbleMode) {
             });
           });
           modelMenu.appendChild(btn);
+        };
+
+        // 1. Pin current model at top
+        const current = models.find(isCurrentModel);
+        if (current) {
+          appendModelBtn(current, true);
+        }
+
+        // 2. Group remaining models by provider (alphabetical) and sort alphabetically within each group
+        const groups = new Map<string, Array<{ id: string; providerID: string; name?: string }>>();
+        for (const m of models) {
+          if (isCurrentModel(m)) continue;
+          const prov = m.providerID || "other";
+          let arr = groups.get(prov);
+          if (!arr) {
+            arr = [];
+            groups.set(prov, arr);
+          }
+          arr.push(m);
+        }
+        const sortedProviders = Array.from(groups.keys()).sort((a, b) =>
+          a.localeCompare(b, undefined, { sensitivity: "base" }),
+        );
+        for (const prov of sortedProviders) {
+          const header = document.createElement("div");
+          header.className = "model-group-header";
+          header.textContent = prov;
+          modelMenu.appendChild(header);
+          const list = groups.get(prov)!;
+          list.sort((a, b) =>
+            (a.name || a.id).localeCompare(b.name || b.id, undefined, {
+              sensitivity: "base",
+            }),
+          );
+          for (const m of list) {
+            appendModelBtn(m, false);
+          }
         }
         modelMenu.classList.remove("hidden");
       } catch {
