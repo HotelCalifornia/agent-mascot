@@ -716,7 +716,7 @@ pub async fn update_bubble(
 
     // Position the bubble window directly above the mascot window
     let bubble_w = 340.0;
-    let bubble_h = 220.0;
+    let bubble_h = 250.0;
     let (bx, by) = if let (Ok(pos), Ok(scale)) = (window.outer_position(), window.scale_factor()) {
         let mx = pos.x as f64 / scale;
         let my = pos.y as f64 / scale;

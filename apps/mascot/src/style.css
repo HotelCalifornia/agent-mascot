@@ -84,10 +84,22 @@ body,
   min-width: 0;
 }
 
+.bubble-controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  margin-top: 6px;
+}
+
+.bubble-controls-bar:not(:has(button:not(.hidden))) {
+  display: none;
+}
+
 .model-pill {
   position: relative;
-  max-width: 116px;
-  padding: 2px 7px;
+  max-width: 155px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.08);
@@ -112,7 +124,7 @@ body,
 }
 
 .agent-pill {
-  max-width: 78px;
+  max-width: 100px;
   border-color: rgba(167, 139, 250, 0.32);
   background: rgba(167, 139, 250, 0.14);
   color: #ddd6fe;
@@ -124,7 +136,7 @@ body,
 }
 
 .thinking-pill {
-  max-width: 64px;
+  max-width: 82px;
   border-color: rgba(56, 189, 248, 0.3);
   background: rgba(56, 189, 248, 0.12);
   color: #bae6fd;
