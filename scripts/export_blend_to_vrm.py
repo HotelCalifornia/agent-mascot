@@ -37,19 +37,19 @@ def setup_vrm_for_armature(arm_obj, title, author="bruce5800"):
 
     # 3. Shape Key / Morph Target Expression Binds
     expr_map = {
-        "happy": ["expr_smile", "expr_laugh"],
-        "angry": ["expr_angry"],
-        "sad": ["expr_sad"],
-        "surprised": ["expr_surprised"],
-        "relaxed": ["expr_smile"],
-        "blink": ["expr_blink"],
-        "blink_left": ["expr_wink"],
-        "blink_right": ["expr_wink_r"],
-        "aa": ["viseme_a"],
-        "ih": ["viseme_i"],
-        "ou": ["viseme_u"],
-        "ee": ["viseme_e"],
-        "oh": ["viseme_o"],
+        "happy": ["expr_smile", "expr_laugh", "笑い"],
+        "angry": ["expr_angry", "怒り"],
+        "sad": ["expr_sad", "困る"],
+        "surprised": ["expr_surprised", "びっくり"],
+        "relaxed": ["expr_smile", "笑い"],
+        "blink": ["expr_blink", "まばたき"],
+        "blink_left": ["expr_wink", "ウィンク"],
+        "blink_right": ["expr_wink_r", "ウィンク右"],
+        "aa": ["viseme_a", "あ"],
+        "ih": ["viseme_i", "い"],
+        "ou": ["viseme_u", "う"],
+        "ee": ["viseme_e", "え"],
+        "oh": ["viseme_o", "お"],
     }
 
     preset = ext.vrm1.expressions.preset
@@ -128,6 +128,11 @@ def main():
             "blend": os.path.join(models_dir, "克妹与小柴", "小柴", "小柴_Q版_最终版.blend"),
             "vrm": os.path.join(models_dir, "xiaochai.vrm"),
             "title": "Xiaochai Q",
+        },
+        {
+            "blend": os.path.join(repo_root, "assets", "source-models", "claude-chunri", "Claude_Blender", "Claude.blend"),
+            "vrm": os.path.join(models_dir, "claude-chunri.vrm"),
+            "title": "Claude (Chunri)",
         },
     ]
 
