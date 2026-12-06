@@ -38,6 +38,8 @@ if (isBubbleMode) {
     { name: "compact", description: "Compact session context" },
     { name: "init", description: "Initialize project instructions" },
     { name: "review", description: "Review recent changes" },
+    { name: "new", description: "Start a new session" },
+    { name: "clear", description: "Clear session view" },
   ];
   let cachedCommands: KnownCmd[] = fallbackCommands;
   let filteredCommands: KnownCmd[] = [];
@@ -47,7 +49,16 @@ if (isBubbleMode) {
     if (!isTauri()) return;
     try {
       const list = await invoke<KnownCmd[]>("list_known_commands");
-      if (list.length > 0) cachedCommands = list;
+      if (list.length > 0) {
+        const seen = new Set(list.map((c) => c.name));
+        cachedCommands = [
+          ...list,
+          ...fallbackCommands.filter((f) => !seen.has(f.name)),
+        ];
+        if (replyInput?.value.startsWith("/")) {
+          renderCommandMenu();
+        }
+      }
     } catch {
       // Keep fallback commands
     }
@@ -68,14 +79,23 @@ if (isBubbleMode) {
       return;
     }
     const query = val.slice(1).toLowerCase();
-    filteredCommands = cachedCommands.filter((c) =>
+    const starts = cachedCommands.filter((c) =>
       c.name.toLowerCase().startsWith(query),
     );
+    const contains = cachedCommands.filter(
+      (c) =>
+        !c.name.toLowerCase().startsWith(query) &&
+        c.name.toLowerCase().includes(query),
+    );
+    filteredCommands = [...starts, ...contains];
     if (filteredCommands.length === 0) {
       hideCommandMenu();
       return;
     }
-    selectedCmdIdx = Math.min(selectedCmdIdx, filteredCommands.length - 1);
+    selectedCmdIdx = Math.max(
+      0,
+      Math.min(selectedCmdIdx, filteredCommands.length - 1),
+    );
     commandMenu.innerHTML = "";
     filteredCommands.forEach((cmd, idx) => {
       const btn = document.createElement("button");
@@ -90,6 +110,9 @@ if (isBubbleMode) {
         replyInput.focus();
       });
       commandMenu.appendChild(btn);
+      if (idx === selectedCmdIdx) {
+        btn.scrollIntoView({ block: "nearest" });
+      }
     });
     commandMenu.classList.remove("hidden");
   };
