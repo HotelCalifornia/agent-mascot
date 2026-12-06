@@ -568,6 +568,27 @@ export default Plugin.define({
                   spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx);
                 const cmdArgs =
                   spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
+                if (cmdName === "compact") {
+                  await ctx.session.compact({
+                    sessionID: reply.sessionId,
+                  } as never);
+                  continue;
+                }
+                if (cmdName === "new") {
+                  const rawCreated = (await ctx.session.create({})) as unknown as
+                    | { id?: string; data?: { id?: string } }
+                    | undefined;
+                  const createdId = rawCreated?.id ?? rawCreated?.data?.id;
+                  if (createdId) {
+                    await pushToMascot({
+                      state: "idle",
+                      sessionId: createdId,
+                      timestamp: Date.now(),
+                    });
+                    void syncSessions();
+                  }
+                  continue;
+                }
                 try {
                   await ctx.session.command({
                     sessionID: reply.sessionId,
