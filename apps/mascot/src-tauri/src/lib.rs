@@ -102,7 +102,7 @@ pub fn run() {
             let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
             let handle = app.handle().clone();
-            let registry = sessions::SessionRegistry::new();
+            let registry = sessions::SessionRegistry::new(&handle);
             app.manage(vroid::VroidState::load(&handle));
             app.manage(registry.clone());
             app.manage(bridge::ReplyQueue::new());

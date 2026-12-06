@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -49,17 +50,33 @@ pub struct SessionRegistry {
     bubble_create_lock: Mutex<()>,
     known_sessions: Mutex<Vec<KnownSession>>,
     known_commands: Mutex<Vec<KnownCommand>>,
+    dismissed_sessions: Mutex<HashSet<String>>,
+    dismissed_path: Option<PathBuf>,
     spawn_counter: Mutex<u32>,
 }
 
 impl SessionRegistry {
-    pub fn new() -> Arc<Self> {
+    pub fn new(app: &AppHandle) -> Arc<Self> {
+        let dir = app
+            .path()
+            .app_data_dir()
+            .unwrap_or_else(|_| PathBuf::from("."));
+        let _ = std::fs::create_dir_all(&dir);
+        let dismissed_path = dir.join("dismissed_sessions.json");
+        let dismissed: HashSet<String> = std::fs::read_to_string(&dismissed_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+            .map(|v| v.into_iter().collect())
+            .unwrap_or_default();
+
         Arc::new(Self {
             sessions: Mutex::new(HashMap::new()),
             bubbles: Mutex::new(HashMap::new()),
             bubble_create_lock: Mutex::new(()),
             known_sessions: Mutex::new(Vec::new()),
             known_commands: Mutex::new(Vec::new()),
+            dismissed_sessions: Mutex::new(dismissed),
+            dismissed_path: Some(dismissed_path),
             spawn_counter: Mutex::new(0),
         })
     }
@@ -73,17 +90,24 @@ impl SessionRegistry {
     }
 
     pub async fn set_known_sessions(&self, list: Vec<KnownSession>) {
+        let dismissed = self.dismissed_sessions.lock().await.clone();
         let mut known = self.known_sessions.lock().await;
         let preserved: Vec<KnownSession> = known
             .iter()
-            .filter(|s| s.id.starts_with("omp:"))
+            .filter(|s| s.id.starts_with("omp:") && !dismissed.contains(&s.id))
             .cloned()
             .collect();
-        *known = list;
+        *known = list
+            .into_iter()
+            .filter(|s| !dismissed.contains(&s.id))
+            .collect();
         known.extend(preserved);
     }
 
     pub async fn upsert_known_session(&self, item: KnownSession) {
+        if self.dismissed_sessions.lock().await.contains(&item.id) {
+            return;
+        }
         let mut known = self.known_sessions.lock().await;
         if let Some(existing) = known.iter_mut().find(|s| s.id == item.id) {
             existing.title = item.title;
@@ -123,6 +147,16 @@ impl SessionRegistry {
     }
 
     pub async fn unbind_and_remove_session(&self, app: &AppHandle, session_id: &str) {
+        {
+            let mut dismissed = self.dismissed_sessions.lock().await;
+            dismissed.insert(session_id.to_string());
+            if let Some(path) = &self.dismissed_path {
+                let list: Vec<&String> = dismissed.iter().collect();
+                if let Ok(json) = serde_json::to_string(&list) {
+                    let _ = std::fs::write(path, json);
+                }
+            }
+        }
         let label_opt = {
             let mut sessions = self.sessions.lock().await;
             sessions.remove(session_id).map(|e| e.label)
