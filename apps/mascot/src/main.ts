@@ -155,17 +155,37 @@ if (isBubbleMode) {
   let knownAgentsCache: KnownAgentItem[] = [];
   let activePromptActions: MascotPromptAction | null = null;
 
-  const applyAgentPillColor = (color?: string) => {
-    if (!agentPill) return;
-    if (color && CSS.supports("color", color)) {
-      agentPill.style.borderColor = `color-mix(in srgb, ${color} 55%, transparent)`;
-      agentPill.style.backgroundColor = `color-mix(in srgb, ${color} 18%, transparent)`;
-      agentPill.style.color = `color-mix(in srgb, ${color} 35%, #ffffff)`;
-    } else {
-      agentPill.style.borderColor = "";
-      agentPill.style.backgroundColor = "";
-      agentPill.style.color = "";
+  const DEFAULT_AGENT_PALETTE = [
+    "#38bdf8",
+    "#f59e0b",
+    "#34d399",
+    "#a78bfa",
+    "#f472b6",
+    "#fb7185",
+  ];
+
+  const resolveAgentColor = (id: string, explicitColor?: string): string => {
+    if (explicitColor && CSS.supports("color", explicitColor)) {
+      return explicitColor;
     }
+    const key = id.trim().toLowerCase();
+    if (key === "build") return "#38bdf8";
+    if (key === "plan") return "#f59e0b";
+    if (key === "explore") return "#34d399";
+    if (key === "general") return "#a78bfa";
+    let hash = 0;
+    for (let i = 0; i < key.length; i++) {
+      hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+    }
+    return DEFAULT_AGENT_PALETTE[hash % DEFAULT_AGENT_PALETTE.length];
+  };
+
+  const applyAgentPillColor = (id: string, explicitColor?: string) => {
+    if (!agentPill) return;
+    const color = resolveAgentColor(id, explicitColor);
+    agentPill.style.borderColor = `color-mix(in srgb, ${color} 55%, transparent)`;
+    agentPill.style.backgroundColor = `color-mix(in srgb, ${color} 18%, transparent)`;
+    agentPill.style.color = `color-mix(in srgb, ${color} 35%, #ffffff)`;
   };
 
   const refreshKnownAgents = async () => {
@@ -193,14 +213,14 @@ if (isBubbleMode) {
     agentPill.textContent = matched?.name || effective;
     agentPill.title = effective;
     agentPill.setAttribute("data-tooltip", `Agent: ${matched?.name || effective} (click to switch)`);
-    applyAgentPillColor(matched?.color);
+    applyAgentPillColor(effective, matched?.color);
     agentPill.classList.remove("hidden");
     if (!matched && isTauri()) {
       void refreshKnownAgents().then((list) => {
         const found = list.find((a) => a.id === lastKnownAgent);
         if (found) {
           agentPill.textContent = found.name || found.id;
-          applyAgentPillColor(found.color);
+          applyAgentPillColor(found.id, found.color);
         }
       });
     }
@@ -229,9 +249,8 @@ if (isBubbleMode) {
           const nameSpan = document.createElement("span");
           nameSpan.className = "command-name";
           nameSpan.textContent = a.name || a.id;
-          if (a.color && CSS.supports("color", a.color)) {
-            nameSpan.style.color = `color-mix(in srgb, ${a.color} 45%, #ffffff)`;
-          }
+          const resolvedColor = resolveAgentColor(a.id, a.color);
+          nameSpan.style.color = `color-mix(in srgb, ${resolvedColor} 45%, #ffffff)`;
           const descSpan = document.createElement("span");
           descSpan.className = "command-desc";
           descSpan.textContent = a.description || "";
