@@ -73,7 +73,28 @@ impl SessionRegistry {
     }
 
     pub async fn set_known_sessions(&self, list: Vec<KnownSession>) {
-        *self.known_sessions.lock().await = list;
+        let mut known = self.known_sessions.lock().await;
+        let preserved: Vec<KnownSession> = known
+            .iter()
+            .filter(|s| s.id.starts_with("omp:"))
+            .cloned()
+            .collect();
+        *known = list;
+        known.extend(preserved);
+    }
+
+    pub async fn upsert_known_session(&self, item: KnownSession) {
+        let mut known = self.known_sessions.lock().await;
+        if let Some(existing) = known.iter_mut().find(|s| s.id == item.id) {
+            existing.title = item.title;
+        } else {
+            known.insert(0, item);
+        }
+    }
+
+    pub async fn remove_known_session(&self, id: &str) {
+        let mut known = self.known_sessions.lock().await;
+        known.retain(|s| s.id != id);
     }
 
     pub async fn get_known_sessions(&self) -> Vec<KnownSession> {

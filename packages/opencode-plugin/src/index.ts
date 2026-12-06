@@ -476,7 +476,7 @@ export default Plugin.define({
       if (controller.signal.aborted) return;
       void (async () => {
         try {
-          const res = await fetch(`${endpoint}/replies`, {
+          const res = await fetch(`${endpoint}/replies?excludePrefix=omp:`, {
             signal: controller.signal,
           });
           if (!res.ok) return;

@@ -31,9 +31,35 @@ impl ReplyQueue {
         self.items.lock().await.push(reply);
     }
 
-    pub async fn drain(&self) -> Vec<PendingReply> {
+    pub async fn drain_filtered(
+        &self,
+        prefix: Option<&str>,
+        exclude_prefix: Option<&str>,
+    ) -> Vec<PendingReply> {
+        if prefix.is_none() && exclude_prefix.is_none() {
+            let mut items = self.items.lock().await;
+            return std::mem::take(&mut *items);
+        }
         let mut items = self.items.lock().await;
-        std::mem::take(&mut *items)
+        let mut matched = Vec::new();
+        let mut remaining = Vec::new();
+        for item in items.drain(..) {
+            let target = item
+                .session_id
+                .strip_prefix("__rename__:")
+                .or_else(|| item.session_id.strip_prefix("__close__:"))
+                .or_else(|| item.session_id.strip_prefix("__action__:"))
+                .unwrap_or(&item.session_id);
+            let ok_prefix = prefix.map_or(true, |p| target.starts_with(p));
+            let ok_exclude = exclude_prefix.map_or(true, |ep| !target.starts_with(ep));
+            if ok_prefix && ok_exclude {
+                matched.push(item);
+            } else {
+                remaining.push(item);
+            }
+        }
+        *items = remaining;
+        matched
     }
 }
 
@@ -121,6 +147,26 @@ pub struct MascotEvent {
     pub timestamp: u64,
 }
 
+fn urlencoding_decode(input: &str) -> String {
+    let mut out = Vec::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 pub async fn serve(app: AppHandle, addr: &str) {
     let listener = match TcpListener::bind(addr).await {
         Ok(l) => l,
@@ -180,10 +226,51 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
     let (status, body) = if method == "GET" && path == "/health" {
         ("200 OK", r#"{"ok":true}"#.to_string())
     } else if method == "GET" && path == "/replies" {
+        let mut prefix: Option<String> = None;
+        let mut exclude_prefix: Option<String> = None;
+        for pair in query.split('&').filter(|s| !s.is_empty()) {
+            if let Some((k, v)) = pair.split_once('=') {
+                let decoded = urlencoding_decode(v);
+                if k == "prefix" && !decoded.is_empty() {
+                    prefix = Some(decoded);
+                } else if k == "excludePrefix" && !decoded.is_empty() {
+                    exclude_prefix = Some(decoded);
+                }
+            }
+        }
         let queue = app.state::<Arc<ReplyQueue>>();
-        let replies = queue.drain().await;
+        let replies = queue
+            .drain_filtered(prefix.as_deref(), exclude_prefix.as_deref())
+            .await;
         let json = serde_json::to_string(&replies).unwrap_or_else(|_| "[]".to_string());
         ("200 OK", json)
+    } else if method == "POST" && path == "/sessions/upsert" {
+        let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
+        match serde_json::from_str::<crate::sessions::KnownSession>(json_body) {
+            Ok(item) => {
+                let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                registry.upsert_known_session(item).await;
+                ("200 OK", r#"{"ok":true}"#.to_string())
+            }
+            Err(_) => (
+                "400 Bad Request",
+                r#"{"error":"invalid session json"}"#.to_string(),
+            ),
+        }
+    } else if method == "POST" && path == "/sessions/remove" {
+        let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
+        match serde_json::from_str::<serde_json::Value>(json_body) {
+            Ok(v) if v.get("id").and_then(|s| s.as_str()).is_some() => {
+                let id = v.get("id").and_then(|s| s.as_str()).unwrap();
+                let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                registry.remove_known_session(id).await;
+                ("200 OK", r#"{"ok":true}"#.to_string())
+            }
+            _ => (
+                "400 Bad Request",
+                r#"{"error":"invalid session remove json"}"#.to_string(),
+            ),
+        }
     } else if method == "POST" && path == "/sessions" {
         let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
         match serde_json::from_str::<Vec<crate::sessions::KnownSession>>(json_body) {
