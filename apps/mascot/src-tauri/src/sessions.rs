@@ -52,6 +52,7 @@ pub struct SessionRegistry {
     known_commands: Mutex<Vec<KnownCommand>>,
     dismissed_sessions: Mutex<HashSet<String>>,
     dismissed_path: Option<PathBuf>,
+    active_harnesses: Mutex<HashMap<String, Instant>>,
     spawn_counter: Mutex<u32>,
 }
 
@@ -77,8 +78,30 @@ impl SessionRegistry {
             known_commands: Mutex::new(Vec::new()),
             dismissed_sessions: Mutex::new(dismissed),
             dismissed_path: Some(dismissed_path),
+            active_harnesses: Mutex::new(HashMap::new()),
             spawn_counter: Mutex::new(0),
         })
+    }
+
+    pub async fn mark_harness_seen(&self, harness: &str) {
+        self.active_harnesses
+            .lock()
+            .await
+            .insert(harness.to_string(), Instant::now());
+    }
+
+    pub async fn get_active_harnesses(&self) -> Vec<String> {
+        let mut map = self.active_harnesses.lock().await;
+        let now = Instant::now();
+        map.retain(|_, ts| now.duration_since(*ts) < Duration::from_secs(15));
+        let mut out: Vec<String> = Vec::new();
+        if map.contains_key("opencode") {
+            out.push("opencode".to_string());
+        }
+        if map.contains_key("omp") {
+            out.push("omp".to_string());
+        }
+        out
     }
 
     pub async fn set_known_commands(&self, list: Vec<KnownCommand>) {
@@ -442,16 +465,38 @@ pub async fn close_session(
 }
 
 #[tauri::command]
+pub async fn list_active_harnesses(
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<Vec<String>, String> {
+    Ok(registry.get_active_harnesses().await)
+}
+
+#[tauri::command]
 pub async fn create_new_session(
+    harness: Option<String>,
+    registry: State<'_, Arc<SessionRegistry>>,
     queue: State<'_, Arc<crate::bridge::ReplyQueue>>,
-) -> Result<(), String> {
+) -> Result<String, String> {
+    let active = registry.get_active_harnesses().await;
+    if active.is_empty() {
+        return Err("No active OpenCode or omp connection detected.".to_string());
+    }
+    let chosen = match harness {
+        Some(h) if h == "opencode" || h == "omp" => h,
+        _ => active[0].clone(),
+    };
+    let sid = if chosen == "omp" {
+        "omp:__create__".to_string()
+    } else {
+        "__create__".to_string()
+    };
     queue
         .push(crate::bridge::PendingReply {
-            session_id: "__create__".to_string(),
+            session_id: sid,
             text: String::new(),
         })
         .await;
-    Ok(())
+    Ok(chosen)
 }
 
 #[tauri::command]

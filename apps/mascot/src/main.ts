@@ -439,6 +439,8 @@ const sessionsBtn = document.getElementById("sessions-btn") as HTMLButtonElement
 const sessionsModal = document.getElementById("sessions-modal") as HTMLDivElement | null;
 const sessionsClose = document.getElementById("sessions-close") as HTMLButtonElement | null;
 const sessionNewBtn = document.getElementById("session-new-btn") as HTMLButtonElement | null;
+const sessionHarnessPicker = document.getElementById("session-harness-picker") as HTMLDivElement | null;
+const sessionStatus = document.getElementById("session-status") as HTMLDivElement | null;
 const sessionsList = document.getElementById("sessions-list") as HTMLDivElement | null;
 
 async function refreshSessionsModal() {
@@ -542,6 +544,8 @@ async function refreshSessionsModal() {
 
 if (sessionsBtn && sessionsModal) {
   sessionsBtn.addEventListener("click", () => {
+    sessionHarnessPicker?.classList.add("hidden");
+    sessionStatus?.classList.add("hidden");
     sessionsModal.classList.remove("hidden");
     void refreshSessionsModal();
   });
@@ -553,17 +557,63 @@ if (sessionsClose && sessionsModal) {
   });
 }
 
-if (sessionNewBtn && sessionsModal) {
-  sessionNewBtn.addEventListener("click", async () => {
-    if (isTauri()) {
-      await invoke("create_new_session");
-    }
-    sessionsModal.classList.add("hidden");
+const triggerCreateSession = async (harness?: string) => {
+  if (!isTauri()) return;
+  try {
+    await invoke("create_new_session", { harness: harness ?? null });
+    sessionHarnessPicker?.classList.add("hidden");
+    sessionStatus?.classList.add("hidden");
+    sessionsModal?.classList.add("hidden");
     applyMascotEvent({
       state: "thinking",
-      detail: "Creating new session...",
+      detail: `Creating new ${harness === "omp" ? "omp" : "OpenCode"} session...`,
       timestamp: Date.now(),
     });
+  } catch (err) {
+    if (sessionStatus) {
+      sessionStatus.textContent = String(err);
+      sessionStatus.classList.remove("hidden");
+    }
+  }
+};
+
+if (sessionNewBtn && sessionsModal) {
+  sessionNewBtn.addEventListener("click", async () => {
+    if (!isTauri()) return;
+    sessionStatus?.classList.add("hidden");
+    try {
+      const harnesses = await invoke<string[]>("list_active_harnesses");
+      if (harnesses.length === 0) {
+        if (sessionStatus) {
+          sessionStatus.textContent =
+            "No active OpenCode or omp session detected. Start one first.";
+          sessionStatus.classList.remove("hidden");
+        }
+        sessionHarnessPicker?.classList.add("hidden");
+        return;
+      }
+      if (harnesses.length === 1) {
+        await triggerCreateSession(harnesses[0]);
+        return;
+      }
+      if (sessionHarnessPicker) {
+        sessionHarnessPicker.innerHTML = "";
+        for (const h of harnesses) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "session-harness-btn";
+          btn.textContent = h === "opencode" ? "OpenCode" : "omp";
+          btn.addEventListener("click", () => void triggerCreateSession(h));
+          sessionHarnessPicker.appendChild(btn);
+        }
+        sessionHarnessPicker.classList.remove("hidden");
+      }
+    } catch (err) {
+      if (sessionStatus) {
+        sessionStatus.textContent = String(err);
+        sessionStatus.classList.remove("hidden");
+      }
+    }
   });
 }
 

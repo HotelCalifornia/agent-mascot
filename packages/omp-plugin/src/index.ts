@@ -129,6 +129,12 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
           text: string;
         }>;
         for (const reply of replies) {
+          if (reply.sessionId === "omp:__create__") {
+            await ctx.newSession?.();
+            await upsertSession();
+            await pushToMascot("idle", undefined, "session_start");
+            continue;
+          }
           if (reply.sessionId === `__rename__:${sessionId}` && reply.text) {
             sessionTitle = reply.text.trim();
             void upsertSession();

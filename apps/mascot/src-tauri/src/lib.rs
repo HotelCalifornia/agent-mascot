@@ -249,6 +249,7 @@ pub fn run() {
             sessions::get_initial_bubble,
             sessions::update_bubble,
             sessions::list_known_sessions,
+            sessions::list_active_harnesses,
             sessions::list_known_commands,
             sessions::bind_window_session,
             sessions::create_new_session,

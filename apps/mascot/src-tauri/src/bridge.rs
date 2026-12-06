@@ -50,7 +50,10 @@ impl ReplyQueue {
                 .or_else(|| item.session_id.strip_prefix("__close__:"))
                 .or_else(|| item.session_id.strip_prefix("__action__:"))
                 .unwrap_or(&item.session_id);
-            let ok_prefix = prefix.map_or(true, |p| target.starts_with(p));
+            let is_omp_create = item.session_id == "omp:__create__";
+            let ok_prefix = prefix.map_or(true, |p| {
+                target.starts_with(p) || (p.starts_with("omp:") && is_omp_create)
+            });
             let ok_exclude = exclude_prefix.map_or(true, |ep| !target.starts_with(ep));
             if ok_prefix && ok_exclude {
                 matched.push(item);
@@ -238,6 +241,12 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
                 }
             }
         }
+        let registry = app.state::<Arc<SessionRegistry>>();
+        if prefix.as_deref().is_some_and(|p| p.starts_with("omp:")) {
+            registry.mark_harness_seen("omp").await;
+        } else if exclude_prefix.as_deref() == Some("omp:") {
+            registry.mark_harness_seen("opencode").await;
+        }
         let queue = app.state::<Arc<ReplyQueue>>();
         let replies = queue
             .drain_filtered(prefix.as_deref(), exclude_prefix.as_deref())
@@ -249,6 +258,9 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
         match serde_json::from_str::<crate::sessions::KnownSession>(json_body) {
             Ok(item) => {
                 let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                if item.id.starts_with("omp:") {
+                    registry.mark_harness_seen("omp").await;
+                }
                 registry.upsert_known_session(item).await;
                 ("200 OK", r#"{"ok":true}"#.to_string())
             }
@@ -276,6 +288,7 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
         match serde_json::from_str::<Vec<crate::sessions::KnownSession>>(json_body) {
             Ok(list) => {
                 let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                registry.mark_harness_seen("opencode").await;
                 registry.set_known_sessions(list).await;
                 ("200 OK", r#"{"ok":true}"#.to_string())
             }
