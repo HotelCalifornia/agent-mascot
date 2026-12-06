@@ -423,12 +423,14 @@ body.bubble-mode #vroid-modal {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 160px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 
 .session-row {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 4px;
 }
