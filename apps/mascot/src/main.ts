@@ -923,13 +923,11 @@ document
       const state = btn.dataset.state as MascotState | undefined;
       if (!state) return;
       if (state === "idle") {
-        // Successive clicks on idle cycle through random fidgets for easy testing
-        let nextIdx = Math.floor(Math.random() * previewFidgets.length);
-        if (nextIdx === lastPreviewFidgetIdx) {
-          nextIdx = (nextIdx + 1) % previewFidgets.length;
-        }
-        lastPreviewFidgetIdx = nextIdx;
-        const fidget = previewFidgets[nextIdx];
+        // Successive clicks on idle cycle deterministically through all fidgets (including sit)
+        lastPreviewFidgetIdx = (lastPreviewFidgetIdx + 1) % previewFidgets.length;
+        const fidget = previewFidgets[lastPreviewFidgetIdx];
+        badge.textContent = `idle · ${fidget}`;
+        badge.className = "badge state-idle";
         applyMascotEvent({
           state: "idle",
           detail: `__fidget:${fidget}`,
