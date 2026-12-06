@@ -143,7 +143,6 @@ pub fn run() {
             let hide_bubbles_item = MenuItem::with_id(app, "hide_bubbles", "Dismiss Response Bubbles", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let m_claude = MenuItem::with_id(app, "model_claude", "Model: mzem Claude", true, None::<&str>)?;
-            let m_claude_chunri = MenuItem::with_id(app, "model_claude_chunri", "Model: Claude (Chunri)", true, None::<&str>)?;
             let m_fish = MenuItem::with_id(app, "model_fish", "Model: BlueFatFish", true, None::<&str>)?;
             let m_yaya = MenuItem::with_id(app, "model_yaya", "Model: Yaya (娅娅)", true, None::<&str>)?;
             let m_kemei = MenuItem::with_id(app, "model_kemei", "Model: Kemei", true, None::<&str>)?;
@@ -158,7 +157,6 @@ pub fn run() {
                     &hide_bubbles_item,
                     &sep1,
                     &m_claude,
-                    &m_claude_chunri,
                     &m_fish,
                     &m_yaya,
                     &m_kemei,
@@ -195,11 +193,6 @@ pub fn run() {
                     "model_claude" => {
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.emit("mascot://switch-model", "/models/mzem-claude.vrm");
-                        }
-                    }
-                    "model_claude_chunri" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.emit("mascot://switch-model", "/models/claude-chunri.vrm");
                         }
                     }
                     "model_fish" => {

@@ -208,11 +208,6 @@ def main():
             "vrm": os.path.join(models_dir, "xiaochai.vrm"),
             "title": "Xiaochai Q",
         },
-        {
-            "blend": os.path.join(repo_root, "assets", "source-models", "claude-chunri", "Claude_Blender", "Claude.blend"),
-            "vrm": os.path.join(models_dir, "claude-chunri.vrm"),
-            "title": "Claude (Chunri)",
-        },
     ]
 
     for job in jobs:
