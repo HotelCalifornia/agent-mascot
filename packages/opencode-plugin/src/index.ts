@@ -86,8 +86,13 @@ function mapOpenCodeEvent(event: Record<string, unknown>): MascotEvent | null {
     (event.data as Record<string, unknown> | undefined) ??
     (event.properties as Record<string, unknown> | undefined) ??
     event;
+  const formObj = data.form as Record<string, unknown> | undefined;
   const sessionId =
-    typeof data.sessionID === "string" ? data.sessionID : undefined;
+    typeof data.sessionID === "string"
+      ? data.sessionID
+      : typeof formObj?.sessionID === "string"
+        ? formObj.sessionID
+        : undefined;
 
   const rawId = typeof data.id === "string" ? data.id : undefined;
   const rawName =
@@ -161,9 +166,45 @@ function mapOpenCodeEvent(event: Record<string, unknown>): MascotEvent | null {
       return make("speaking", fullText || "Done!");
     }
 
-    case "permission.asked":
-    case "form.created":
-      return make("asking", "Needs input");
+    case "permission.asked": {
+      const action = typeof data.action === "string" ? data.action : "permission";
+      const resources = Array.isArray(data.resources)
+        ? data.resources.filter((r): r is string => typeof r === "string")
+        : [];
+      const msg = typeof data.message === "string" ? data.message : "";
+      const lines = [`**Permission requested:** \`${action}\``];
+      if (msg) lines.push(msg);
+      for (const r of resources.slice(0, 4)) {
+        lines.push(`- \`${r}\``);
+      }
+      return make("asking", lines.join("\n"));
+    }
+
+    case "form.created": {
+      const title =
+        typeof formObj?.title === "string" ? formObj.title : "Input requested";
+      const fields = Array.isArray(formObj?.fields)
+        ? (formObj.fields as Array<Record<string, unknown>>)
+        : [];
+      const lines = [`**${title}**`];
+      for (const f of fields.slice(0, 4)) {
+        const fTitle = typeof f.title === "string" ? f.title : "";
+        const fDesc = typeof f.description === "string" ? f.description : "";
+        if (fTitle) lines.push(fTitle);
+        if (fDesc) lines.push(fDesc);
+        const opts = Array.isArray(f.options)
+          ? (f.options as Array<Record<string, unknown>>)
+          : [];
+        for (const opt of opts.slice(0, 5)) {
+          const label = typeof opt.label === "string" ? opt.label : "";
+          const desc = typeof opt.description === "string" ? opt.description : "";
+          if (label) {
+            lines.push(desc ? `- **${label}** — ${desc}` : `- **${label}**`);
+          }
+        }
+      }
+      return make("asking", lines.join("\n"));
+    }
 
     case "session.tool.failed":
     case "session.step.failed":
