@@ -584,12 +584,12 @@ if (sessionNewBtn && sessionsModal) {
     try {
       const harnesses = await invoke<string[]>("list_active_harnesses");
       if (harnesses.length === 0) {
+        sessionHarnessPicker?.classList.add("hidden");
         if (sessionStatus) {
-          sessionStatus.textContent =
-            "No active OpenCode or omp session detected. Start one first.";
+          sessionStatus.textContent = "Starting OpenCode server...";
           sessionStatus.classList.remove("hidden");
         }
-        sessionHarnessPicker?.classList.add("hidden");
+        await triggerCreateSession("opencode");
         return;
       }
       if (harnesses.length === 1) {

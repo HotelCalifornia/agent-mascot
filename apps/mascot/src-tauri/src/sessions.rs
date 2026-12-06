@@ -471,13 +471,62 @@ pub async fn list_active_harnesses(
     Ok(registry.get_active_harnesses().await)
 }
 
+fn find_opencode_binary() -> Option<PathBuf> {
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("opencode");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    let mut fallbacks = vec![
+        PathBuf::from("/opt/homebrew/bin/opencode"),
+        PathBuf::from("/usr/local/bin/opencode"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        fallbacks.push(PathBuf::from(&home).join(".opencode/bin/opencode"));
+        fallbacks.push(PathBuf::from(&home).join(".local/bin/opencode"));
+    }
+    fallbacks.into_iter().find(|p| p.is_file())
+}
+
 #[tauri::command]
 pub async fn create_new_session(
     harness: Option<String>,
     registry: State<'_, Arc<SessionRegistry>>,
     queue: State<'_, Arc<crate::bridge::ReplyQueue>>,
 ) -> Result<String, String> {
-    let active = registry.get_active_harnesses().await;
+    let mut active = registry.get_active_harnesses().await;
+    if active.is_empty() && harness.as_deref() != Some("omp") {
+        let Some(bin) = find_opencode_binary() else {
+            return Err(
+                "No active OpenCode or omp connection detected, and `opencode` was not found."
+                    .to_string(),
+            );
+        };
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.arg("serve")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.spawn()
+            .map_err(|e| format!("Failed to start `opencode serve`: {e}"))?;
+
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            active = registry.get_active_harnesses().await;
+            if active.iter().any(|h| h == "opencode") {
+                break;
+            }
+        }
+        if !active.iter().any(|h| h == "opencode") {
+            return Err(
+                "Started `opencode serve`, but the OpenCode mascot plugin did not connect in time."
+                    .to_string(),
+            );
+        }
+    }
     if active.is_empty() {
         return Err("No active OpenCode or omp connection detected.".to_string());
     }
