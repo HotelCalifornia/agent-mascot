@@ -6,12 +6,15 @@
   - `apps/mascot`: Tauri v2 desktop app (`src/` TypeScript + Three.js/VRM frontend, `src-tauri/` Rust backend).
   - `packages/protocol`: Shared `MascotEvent` and `MascotState` TypeScript types.
   - `packages/opencode-plugin`: OpenCode server plugin (`opencode-agent-mascot`) subscribing to `ctx.event.subscribe()` and polling the mascot bridge.
+  - `packages/omp-plugin`: Oh My Pi extension (`omp-agent-mascot`) subscribing to `ExtensionAPI` events and polling `omp:`-prefixed replies.
 - **Local HTTP Bridge (`127.0.0.1:47890`):**
   - `GET /health` — liveness check.
   - `POST /event` — routes `MascotEvent` to the matching session window (spawning one if needed).
-  - `GET /replies` — drains queued user replies / `__create__` session requests for the OpenCode plugin.
-  - `POST /sessions` — updates known OpenCode sessions for the HUD session picker.
+  - `GET /replies` — drains queued user replies / `__create__` / `__switch_model__` requests (supports `?prefix=` and `?excludePrefix=` for multi-harness isolation).
+  - `POST /sessions` — updates known OpenCode sessions (preserving `omp:` entries) for the HUD session picker.
+  - `POST /sessions/upsert` & `POST /sessions/remove` — registers/removes individual `omp:` sessions.
   - `POST /commands` — updates known OpenCode slash commands for reply-box autocomplete.
+  - `POST /models` — updates known LLM models per harness (`?harness=omp` or default `opencode`) for the bubble model switcher.
   - `GET /vroid/callback` — VRoid Hub OAuth PKCE callback.
 
 ## Key Technical Invariants
@@ -38,7 +41,8 @@
 
 ## Verification Commands
 
-- Plugin typecheck: `npm --workspace=opencode-agent-mascot run typecheck`
+- OpenCode plugin typecheck: `npm --workspace=opencode-agent-mascot run typecheck`
+- `omp` plugin typecheck: `npm --workspace=omp-agent-mascot run typecheck`
 - Frontend build: `npm --workspace=@agent-mascot/mascot run build`
 - Rust check: `cargo check` (in `apps/mascot/src-tauri`)
 - Full release bundle: `npm run build`
