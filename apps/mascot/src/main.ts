@@ -235,6 +235,26 @@ if (isBubbleMode) {
         const sortedProviders = Array.from(groups.keys()).sort((a, b) =>
           a.localeCompare(b, undefined, { sensitivity: "base" }),
         );
+        const compareModelNames = (a: string, b: string) => {
+          const tokA = a.split(/(\d+(?:\.\d+)?)/);
+          const tokB = b.split(/(\d+(?:\.\d+)?)/);
+          const len = Math.max(tokA.length, tokB.length);
+          for (let i = 0; i < len; i++) {
+            const sa = tokA[i] ?? "";
+            const sb = tokB[i] ?? "";
+            if (sa === sb) continue;
+            const na = /^\d+(?:\.\d+)?$/.test(sa) ? Number.parseFloat(sa) : null;
+            const nb = /^\d+(?:\.\d+)?$/.test(sb) ? Number.parseFloat(sb) : null;
+            if (na !== null && nb !== null) {
+              // Descending version numbers (newest first)
+              if (na !== nb) return nb - na;
+            }
+            const cmp = sa.localeCompare(sb, undefined, { sensitivity: "base" });
+            if (cmp !== 0) return cmp;
+          }
+          return 0;
+        };
+
         for (const prov of sortedProviders) {
           const header = document.createElement("div");
           header.className = "model-group-header";
@@ -242,9 +262,7 @@ if (isBubbleMode) {
           modelMenu.appendChild(header);
           const list = groups.get(prov)!;
           list.sort((a, b) =>
-            (a.name || a.id).localeCompare(b.name || b.id, undefined, {
-              sensitivity: "base",
-            }),
+            compareModelNames(a.name || a.id, b.name || b.id),
           );
           for (const m of list) {
             appendModelBtn(m, false);
