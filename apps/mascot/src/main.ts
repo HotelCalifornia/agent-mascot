@@ -109,6 +109,7 @@ if (isBubbleMode) {
   };
 
   let lastKnownUsage: { used: number; limit: number } | null = null;
+  let activePromptActions: MascotPromptAction | null = null;
 
   const updateContextRing = (usage?: { used: number; limit: number } | null) => {
     if (!contextRing || !contextRingFill) return;
@@ -134,6 +135,7 @@ if (isBubbleMode) {
   };
 
   const renderPromptActions = (actions?: MascotPromptAction | null) => {
+    activePromptActions = actions && actions.choices.length > 0 ? actions : null;
     if (!promptActionsEl) return;
     if (!actions || actions.choices.length === 0) {
       promptActionsEl.innerHTML = "";
@@ -155,7 +157,11 @@ if (isBubbleMode) {
         descEl.textContent = choice.description;
         btn.appendChild(descEl);
       }
-      btn.addEventListener("click", async () => {
+      let triggered = false;
+      const selectChoice = async () => {
+        if (triggered) return;
+        triggered = true;
+        activePromptActions = null;
         promptActionsEl.classList.add("hidden");
         if (isTauri()) {
           await invoke("submit_prompt_action", {
@@ -172,7 +178,14 @@ if (isBubbleMode) {
           detail: `Selected: **${choice.label}**`,
           visible: true,
         });
+      };
+      // Trigger on mousedown so a single click works even when the overlay window isn't focused
+      btn.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        void selectChoice();
       });
+      btn.addEventListener("click", () => void selectChoice());
       promptActionsEl.appendChild(btn);
     }
     promptActionsEl.classList.remove("hidden");
@@ -218,6 +231,29 @@ if (isBubbleMode) {
       autoResizeInput();
       replyInput.disabled = true;
       try {
+        // If a form prompt is active, submit typed text as the custom form answer
+        if (activePromptActions?.kind === "form" && activePromptActions.fieldKey) {
+          const pending = activePromptActions;
+          activePromptActions = null;
+          promptActionsEl?.classList.add("hidden");
+          if (isTauri()) {
+            await invoke("submit_prompt_action", {
+              actionJson: JSON.stringify({
+                kind: "form",
+                id: pending.id,
+                fieldKey: pending.fieldKey,
+                value: text,
+              }),
+            });
+          }
+          renderBubble({
+            title: "Thinking",
+            detail: `Answered: **${text}**`,
+            visible: true,
+          });
+          return;
+        }
+
         if (isTauri()) {
           await invoke("send_reply", { sessionId: null, text });
         }
