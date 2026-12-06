@@ -1,0 +1,758 @@
+import "./style.css";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type { MascotEvent, MascotState } from "@agent-mascot/protocol";
+import { MascotScene } from "./mascot/MascotScene";
+import { subscribeMascotEvents } from "./bridge/eventClient";
+import { renderMarkdown } from "./ui/markdown";
+import {
+  configureVroid,
+  getVroidStatus,
+  isTauri,
+  loadVroidModel,
+  onVroidAuth,
+  startVroidAuth,
+} from "./bridge/vroidClient";
+
+const isBubbleMode =
+  new URLSearchParams(window.location.search).get("mode") === "bubble";
+
+if (isBubbleMode) {
+  document.body.classList.add("bubble-mode");
+  const bubble = document.getElementById("speech-bubble") as HTMLDivElement;
+  const speechText = document.getElementById("speech-text") as HTMLSpanElement;
+  const speechTitle = document.getElementById("speech-title") as HTMLSpanElement | null;
+  const speechClose = document.getElementById("speech-close") as HTMLButtonElement | null;
+  const speechContent = document.getElementById("speech-content") as HTMLDivElement | null;
+  const header = bubble.querySelector(".speech-bubble-header") as HTMLDivElement | null;
+  const contextRing = document.getElementById("context-ring") as HTMLSpanElement | null;
+  const contextRingFill = document.getElementById("context-ring-fill") as SVGCircleElement | null;
+  const replyForm = document.getElementById("reply-form") as HTMLFormElement | null;
+  const replyInput = document.getElementById("reply-input") as HTMLTextAreaElement | null;
+  const commandMenu = document.getElementById("command-menu") as HTMLDivElement | null;
+
+  type KnownCmd = { name: string; description?: string };
+  const fallbackCommands: KnownCmd[] = [
+    { name: "compact", description: "Compact session context" },
+    { name: "init", description: "Initialize project instructions" },
+    { name: "review", description: "Review recent changes" },
+  ];
+  let cachedCommands: KnownCmd[] = fallbackCommands;
+  let filteredCommands: KnownCmd[] = [];
+  let selectedCmdIdx = 0;
+
+  const refreshCommands = async () => {
+    if (!isTauri()) return;
+    try {
+      const list = await invoke<KnownCmd[]>("list_known_commands");
+      if (list.length > 0) cachedCommands = list;
+    } catch {
+      // Keep fallback commands
+    }
+  };
+  void refreshCommands();
+
+  const hideCommandMenu = () => {
+    filteredCommands = [];
+    selectedCmdIdx = 0;
+    commandMenu?.classList.add("hidden");
+  };
+
+  const renderCommandMenu = () => {
+    if (!commandMenu || !replyInput) return;
+    const val = replyInput.value;
+    if (!val.startsWith("/") || val.includes("\n") || val.includes(" ")) {
+      hideCommandMenu();
+      return;
+    }
+    const query = val.slice(1).toLowerCase();
+    filteredCommands = cachedCommands.filter((c) =>
+      c.name.toLowerCase().startsWith(query),
+    );
+    if (filteredCommands.length === 0) {
+      hideCommandMenu();
+      return;
+    }
+    selectedCmdIdx = Math.min(selectedCmdIdx, filteredCommands.length - 1);
+    commandMenu.innerHTML = "";
+    filteredCommands.forEach((cmd, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `command-item${idx === selectedCmdIdx ? " active" : ""}`;
+      btn.innerHTML = `<span class="command-name">/${cmd.name}</span><span class="command-desc">${cmd.description ?? ""}</span>`;
+      btn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        replyInput.value = `/${cmd.name} `;
+        autoResizeInput();
+        hideCommandMenu();
+        replyInput.focus();
+      });
+      commandMenu.appendChild(btn);
+    });
+    commandMenu.classList.remove("hidden");
+  };
+
+  const autoResizeInput = () => {
+    if (!replyInput) return;
+    replyInput.style.height = "auto";
+    replyInput.style.height = `${Math.min(replyInput.scrollHeight, 84)}px`;
+  };
+
+  type BubbleMsg = {
+    title: string;
+    detail: string;
+    visible: boolean;
+    contextUsage?: { used: number; limit: number } | null;
+  };
+
+  let lastKnownUsage: { used: number; limit: number } | null = null;
+
+  const updateContextRing = (usage?: { used: number; limit: number } | null) => {
+    if (!contextRing || !contextRingFill) return;
+    if (usage && usage.limit > 0) {
+      lastKnownUsage = usage;
+    }
+    const effective = lastKnownUsage;
+    if (!effective || effective.limit <= 0) {
+      contextRing.classList.add("hidden");
+      return;
+    }
+    const pct = Math.max(0, Math.min(1, effective.used / effective.limit));
+    const circumference = 2 * Math.PI * 6.5;
+    contextRingFill.style.strokeDashoffset = `${circumference * (1 - pct)}`;
+    contextRingFill.style.stroke =
+      pct > 0.9 ? "#f87171" : pct > 0.7 ? "#fbbf24" : "#60a5fa";
+    const fmt = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`);
+    contextRing.setAttribute(
+      "data-tooltip",
+      `Context: ${fmt(effective.used)} / ${fmt(effective.limit)} (${Math.round(pct * 100)}%)`,
+    );
+    contextRing.classList.remove("hidden");
+  };
+
+  const renderBubble = (payload: BubbleMsg) => {
+    if (!payload.visible) {
+      bubble.classList.add("hidden");
+      return;
+    }
+    if (speechTitle) speechTitle.textContent = payload.title;
+    updateContextRing(payload.contextUsage);
+    if (payload.detail) {
+      speechText.innerHTML = renderMarkdown(payload.detail);
+      if (speechContent) speechContent.style.display = "";
+    } else {
+      speechText.innerHTML = "";
+      if (speechContent) speechContent.style.display = "none";
+      replyInput?.focus();
+    }
+    bubble.classList.remove("hidden");
+    if (speechContent) {
+      speechContent.scrollTop = speechContent.scrollHeight;
+    }
+  };
+
+  if (replyForm && replyInput) {
+    replyInput.addEventListener("input", () => {
+      autoResizeInput();
+      renderCommandMenu();
+    });
+
+    replyInput.addEventListener("focus", () => {
+      void refreshCommands();
+    });
+
+    const submitReply = async () => {
+      const text = replyInput.value.trim();
+      if (!text) return;
+      hideCommandMenu();
+      replyInput.value = "";
+      autoResizeInput();
+      replyInput.disabled = true;
+      try {
+        if (isTauri()) {
+          await invoke("send_reply", { sessionId: null, text });
+        }
+        renderBubble({ title: "Thinking", detail: "Sending reply...", visible: true });
+      } catch (err) {
+        replyInput.value = text;
+        autoResizeInput();
+        renderBubble({
+          title: "Error",
+          detail: typeof err === "string" ? err : String(err),
+          visible: true,
+        });
+      } finally {
+        replyInput.disabled = false;
+        replyInput.focus();
+      }
+    };
+
+    replyForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      void submitReply();
+    });
+
+    replyInput.addEventListener("keydown", (e) => {
+      if (filteredCommands.length > 0 && !commandMenu?.classList.contains("hidden")) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          selectedCmdIdx = (selectedCmdIdx + 1) % filteredCommands.length;
+          renderCommandMenu();
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          selectedCmdIdx =
+            (selectedCmdIdx - 1 + filteredCommands.length) % filteredCommands.length;
+          renderCommandMenu();
+          return;
+        }
+        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+          e.preventDefault();
+          const chosen = filteredCommands[selectedCmdIdx];
+          if (chosen) {
+            replyInput.value = `/${chosen.name} `;
+            autoResizeInput();
+            hideCommandMenu();
+          }
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          hideCommandMenu();
+          return;
+        }
+      }
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        void submitReply();
+      }
+    });
+  }
+
+  if (isTauri()) {
+    const win = getCurrentWebviewWindow();
+    if (header) {
+      header.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+        e.preventDefault();
+        void win.startDragging();
+      });
+    }
+    if (speechClose) {
+      speechClose.addEventListener("click", () => {
+        void win.hide();
+      });
+    }
+    void win.listen<{ title: string; detail: string; visible: boolean }>(
+      "mascot://bubble",
+      (evt) => {
+        if (evt.payload) renderBubble(evt.payload);
+      },
+    );
+    void invoke<{ title: string; detail: string; visible: boolean } | null>(
+      "get_initial_bubble",
+    ).then((initial) => {
+      if (initial) renderBubble(initial);
+    });
+  }
+} else {
+  initMascotWindow();
+}
+
+function initMascotWindow() {
+
+const canvas = document.getElementById("mascot-canvas") as HTMLCanvasElement;
+const badge = document.getElementById("state-badge") as HTMLSpanElement;
+const bubble = document.getElementById("speech-bubble") as HTMLDivElement;
+const speechText = document.getElementById("speech-text") as HTMLSpanElement;
+const speechTitle = document.getElementById("speech-title") as HTMLSpanElement | null;
+const speechClose = document.getElementById("speech-close") as HTMLButtonElement | null;
+const speechContent = document.getElementById("speech-content") as HTMLDivElement | null;
+const replyForm = document.getElementById("reply-form") as HTMLFormElement | null;
+const replyInput = document.getElementById("reply-input") as HTMLInputElement | null;
+
+if (speechClose) {
+  speechClose.addEventListener("click", () => {
+    bubble.classList.add("hidden");
+  });
+}
+
+if (replyForm && replyInput) {
+  const submitReply = async () => {
+    const text = replyInput.value.trim();
+    if (!text) return;
+
+    replyInput.value = "";
+    replyInput.disabled = true;
+    try {
+      if (isTauri()) {
+        await invoke("send_reply", {
+          sessionId: boundSessionId ?? null,
+          text,
+        });
+      }
+      applyMascotEvent({
+        state: "thinking",
+        detail: "Sending reply...",
+        sessionId: boundSessionId,
+        timestamp: Date.now(),
+      });
+    } catch (err) {
+      replyInput.value = text;
+      applyMascotEvent({
+        state: "error",
+        detail: typeof err === "string" ? err : "Could not send reply",
+        sessionId: boundSessionId,
+        timestamp: Date.now(),
+      });
+    } finally {
+      replyInput.disabled = false;
+      replyInput.focus();
+    }
+  };
+
+  replyForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    void submitReply();
+  });
+
+  replyInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void submitReply();
+    }
+  });
+}
+const fileInput = document.getElementById("vrm-file-input") as HTMLInputElement;
+const dragHandle = document.getElementById("drag-handle") as HTMLButtonElement;
+const chatBtn = document.getElementById("chat-btn") as HTMLButtonElement | null;
+const sessionsBtn = document.getElementById("sessions-btn") as HTMLButtonElement | null;
+const sessionsModal = document.getElementById("sessions-modal") as HTMLDivElement | null;
+const sessionsClose = document.getElementById("sessions-close") as HTMLButtonElement | null;
+const sessionNewBtn = document.getElementById("session-new-btn") as HTMLButtonElement | null;
+const sessionsList = document.getElementById("sessions-list") as HTMLDivElement | null;
+
+async function refreshSessionsModal() {
+  if (!sessionsList) return;
+  const prevScroll = sessionsList.scrollTop;
+  if (sessionsList.children.length === 0) {
+    sessionsList.innerHTML = `<div class="vroid-status">Loading...</div>`;
+  }
+  try {
+    const sessions = isTauri()
+      ? await invoke<Array<{ id: string; title?: string }>>("list_known_sessions")
+      : [];
+    if (sessions.length === 0) {
+      sessionsList.innerHTML = `<div class="vroid-status">No active OpenCode sessions found</div>`;
+      return;
+    }
+    sessionsList.innerHTML = "";
+    for (const s of sessions) {
+      const row = document.createElement("div");
+      row.className = "session-row";
+
+      const btn = document.createElement("button");
+      btn.className = `session-item${boundSessionId === s.id ? " active" : ""}`;
+      btn.textContent = s.title || s.id;
+      btn.title = s.id;
+      btn.addEventListener("click", async () => {
+        boundSessionId = s.id;
+        if (isTauri()) {
+          await invoke("bind_window_session", { sessionId: s.id });
+        }
+        sessionsModal?.classList.add("hidden");
+        applyMascotEvent({
+          state: "idle",
+          sessionId: s.id,
+          timestamp: Date.now(),
+        });
+      });
+
+      const renameBtn = document.createElement("button");
+      renameBtn.className = "session-close-btn";
+      renameBtn.textContent = "✎";
+      renameBtn.title = "Rename session";
+      renameBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "session-rename-input";
+        input.value = s.title || s.id;
+        row.replaceChildren(input);
+        input.focus();
+        input.select();
+
+        let committed = false;
+        const commit = async () => {
+          if (committed) return;
+          committed = true;
+          const nextTitle = input.value.trim();
+          if (nextTitle && nextTitle !== (s.title || s.id) && isTauri()) {
+            await invoke("rename_session", { sessionId: s.id, title: nextTitle });
+          }
+          void refreshSessionsModal();
+        };
+
+        input.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            void commit();
+          } else if (ev.key === "Escape") {
+            committed = true;
+            void refreshSessionsModal();
+          }
+        });
+        input.addEventListener("blur", () => void commit());
+      });
+
+      const closeBtn = document.createElement("button");
+      closeBtn.className = "session-close-btn";
+      closeBtn.textContent = "✕";
+      closeBtn.title = "Close session";
+      closeBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (boundSessionId === s.id) {
+          boundSessionId = undefined;
+        }
+        row.remove();
+        if (isTauri()) {
+          await invoke("close_session", { sessionId: s.id });
+        }
+      });
+
+      row.appendChild(btn);
+      row.appendChild(renameBtn);
+      row.appendChild(closeBtn);
+      sessionsList.appendChild(row);
+    }
+    sessionsList.scrollTop = prevScroll;
+  } catch {
+    sessionsList.innerHTML = `<div class="vroid-status">Could not load sessions</div>`;
+  }
+}
+
+if (sessionsBtn && sessionsModal) {
+  sessionsBtn.addEventListener("click", () => {
+    sessionsModal.classList.remove("hidden");
+    void refreshSessionsModal();
+  });
+}
+
+if (sessionsClose && sessionsModal) {
+  sessionsClose.addEventListener("click", () => {
+    sessionsModal.classList.add("hidden");
+  });
+}
+
+if (sessionNewBtn && sessionsModal) {
+  sessionNewBtn.addEventListener("click", async () => {
+    if (isTauri()) {
+      await invoke("create_new_session");
+    }
+    sessionsModal.classList.add("hidden");
+    applyMascotEvent({
+      state: "thinking",
+      detail: "Creating new session...",
+      timestamp: Date.now(),
+    });
+  });
+}
+
+if (chatBtn) {
+  chatBtn.addEventListener("click", () => {
+    if (isTauri()) {
+      void invoke("update_bubble", {
+        title: "New Message",
+        detail: "",
+        visible: true,
+      });
+    } else {
+      bubble.classList.remove("hidden");
+      replyInput?.focus();
+    }
+  });
+}
+
+// Window dragging via HUD handle or Shift+Left-drag anywhere on canvas
+if (isTauri()) {
+  const win = getCurrentWindow();
+  dragHandle.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    void win.startDragging();
+  });
+
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button === 0 && e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      void win.startDragging();
+    }
+  });
+}
+
+const scene = new MascotScene(canvas);
+let idleResetTimer: number | undefined;
+let boundSessionId: string | undefined;
+let lastBubbleTitle = "";
+
+function applyMascotEvent(event: MascotEvent) {
+  // If this window is bound to a specific session, ignore events for other sessions
+  if (event.sessionId) {
+    if (!boundSessionId) {
+      boundSessionId = event.sessionId;
+    } else if (boundSessionId !== event.sessionId) {
+      return;
+    }
+  }
+
+  window.clearTimeout(idleResetTimer);
+
+  if (event.detail?.startsWith("__fidget:")) {
+    const fidget = event.detail.slice("__fidget:".length) as
+      | "stretch"
+      | "yawn"
+      | "lookAround"
+      | "lookAtTail"
+      | "sway"
+      | "sit";
+    scene.triggerFidget(fidget);
+    return;
+  }
+
+  scene.setState(event.state);
+
+  const cleanDetail = event.detail
+    ? event.detail.replace(/running\s+(call_|toolu_|tc_)\w+/i, "Working...")
+    : undefined;
+
+  badge.textContent = event.state;
+  badge.title = cleanDetail || event.state;
+  badge.className = `badge state-${event.state}`;
+
+  const isDoneOverwritingResponse =
+    event.state === "success" &&
+    cleanDetail === "Done!" &&
+    lastBubbleTitle === "Response";
+
+  if (cleanDetail && !isDoneOverwritingResponse) {
+    const title =
+      event.state === "speaking" || (event.state === "success" && cleanDetail !== "Done!")
+        ? "Response"
+        : event.state === "thinking"
+          ? "Thinking"
+          : event.state === "working"
+            ? "Working"
+            : event.state === "asking"
+              ? "Question"
+              : "Status";
+
+    lastBubbleTitle = title;
+    if (speechTitle) speechTitle.textContent = title;
+
+    if (isTauri()) {
+      void invoke("update_bubble", {
+        title,
+        detail: cleanDetail,
+        visible: true,
+        contextUsage: event.contextUsage ?? null,
+      });
+    } else {
+      speechText.innerHTML = renderMarkdown(cleanDetail);
+      bubble.classList.remove("hidden");
+      if (speechContent) {
+        speechContent.scrollTop = speechContent.scrollHeight;
+      }
+    }
+  } else if (!cleanDetail && (event.state !== "idle" || lastBubbleTitle !== "Response")) {
+    lastBubbleTitle = "";
+    if (isTauri()) {
+      void invoke("update_bubble", {
+        title: "",
+        detail: "",
+        visible: false,
+        contextUsage: null,
+      });
+    } else {
+      bubble.classList.add("hidden");
+    }
+  }
+
+  // Return to idle shortly after a transient success state
+  if (event.state === "success") {
+    idleResetTimer = window.setTimeout(() => {
+      applyMascotEvent({ state: "idle", timestamp: Date.now() });
+    }, 2500);
+  }
+}
+
+// Listen for live events from OpenCode via the Tauri bridge
+void subscribeMascotEvents(applyMascotEvent);
+
+// Listen for model switch commands from the system tray menu
+if (isTauri()) {
+  const win = getCurrentWebviewWindow();
+  void win.listen<string>("mascot://switch-model", (evt) => {
+    if (evt.payload) {
+      void scene.loadVrmFromUrl(evt.payload);
+    }
+  });
+}
+
+// Preview buttons in HUD
+const previewFidgets = [
+  "stretch",
+  "yawn",
+  "lookAround",
+  "lookAtTail",
+  "sway",
+  "sit",
+] as const;
+let lastPreviewFidgetIdx = -1;
+
+document
+  .querySelectorAll<HTMLButtonElement>(".state-strip button")
+  .forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const state = btn.dataset.state as MascotState | undefined;
+      if (!state) return;
+      if (state === "idle") {
+        // Successive clicks on idle cycle through random fidgets for easy testing
+        let nextIdx = Math.floor(Math.random() * previewFidgets.length);
+        if (nextIdx === lastPreviewFidgetIdx) {
+          nextIdx = (nextIdx + 1) % previewFidgets.length;
+        }
+        lastPreviewFidgetIdx = nextIdx;
+        const fidget = previewFidgets[nextIdx];
+        applyMascotEvent({
+          state: "idle",
+          detail: `__fidget:${fidget}`,
+          timestamp: Date.now(),
+        });
+        return;
+      }
+      applyMascotEvent({
+        state,
+        detail: `Preview: ${state}`,
+        timestamp: Date.now(),
+      });
+    });
+  });
+
+// Load VRM via file picker
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  void scene.loadVrmFromUrl(url);
+});
+
+// Load VRM via drag-and-drop onto the mascot window
+window.addEventListener("dragover", (e) => {
+  e.preventDefault();
+});
+
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files?.[0];
+  if (!file || !file.name.toLowerCase().endsWith(".vrm")) return;
+  const url = URL.createObjectURL(file);
+  void scene.loadVrmFromUrl(url);
+});
+
+// VRoid Hub integration
+const vroidBtn = document.getElementById("vroid-btn") as HTMLButtonElement;
+const vroidModal = document.getElementById("vroid-modal") as HTMLDivElement;
+const vroidClose = document.getElementById("vroid-close") as HTMLButtonElement;
+const vroidStatusEl = document.getElementById("vroid-status") as HTMLDivElement;
+const vroidClientId = document.getElementById(
+  "vroid-client-id",
+) as HTMLInputElement;
+const vroidClientSecret = document.getElementById(
+  "vroid-client-secret",
+) as HTMLInputElement;
+const vroidAuthBtn = document.getElementById(
+  "vroid-auth-btn",
+) as HTMLButtonElement;
+const vroidModelInput = document.getElementById(
+  "vroid-model-input",
+) as HTMLInputElement;
+const vroidLoadBtn = document.getElementById(
+  "vroid-load-btn",
+) as HTMLButtonElement;
+
+async function refreshVroidStatus(autoload = false) {
+  if (!isTauri()) {
+    vroidStatusEl.textContent = "Requires Tauri desktop app";
+    return;
+  }
+  const status = await getVroidStatus();
+  if (status.clientId) {
+    vroidClientId.value = status.clientId;
+  }
+  if (status.defaultModelId) {
+    vroidModelInput.value = status.defaultModelId;
+  }
+  vroidStatusEl.textContent = status.authenticated
+    ? "Connected to VRoid Hub"
+    : status.configured
+      ? "Configured — click Save & Sign In"
+      : "Enter Client ID & Secret from hub.vroid.com";
+
+  if (autoload && status.authenticated && status.defaultModelId) {
+    try {
+      const buf = await loadVroidModel(status.defaultModelId);
+      await scene.loadVrmFromBuffer(buf);
+    } catch (err) {
+      vroidStatusEl.textContent = `Autoload failed: ${String(err)}`;
+    }
+  }
+}
+
+vroidBtn.addEventListener("click", () => {
+  vroidModal.classList.remove("hidden");
+  void refreshVroidStatus(false);
+});
+
+vroidClose.addEventListener("click", () => {
+  vroidModal.classList.add("hidden");
+});
+
+vroidAuthBtn.addEventListener("click", async () => {
+  try {
+    await configureVroid({
+      clientId: vroidClientId.value,
+      clientSecret: vroidClientSecret.value,
+      defaultModelId: vroidModelInput.value,
+    });
+    vroidStatusEl.textContent = "Opening VRoid Hub in browser...";
+    await startVroidAuth();
+  } catch (err) {
+    vroidStatusEl.textContent = `Error: ${String(err)}`;
+  }
+});
+
+vroidLoadBtn.addEventListener("click", async () => {
+  vroidStatusEl.textContent = "Fetching download license & VRM...";
+  try {
+    const buf = await loadVroidModel(vroidModelInput.value);
+    await scene.loadVrmFromBuffer(buf);
+    vroidStatusEl.textContent = "Loaded model from VRoid Hub";
+    vroidModal.classList.add("hidden");
+  } catch (err) {
+    vroidStatusEl.textContent = `Load failed: ${String(err)}`;
+  }
+});
+
+void onVroidAuth((res) => {
+  if (res.ok) {
+    vroidStatusEl.textContent = "Connected! Click Load Model.";
+  } else {
+    vroidStatusEl.textContent = `Auth failed: ${res.error ?? "unknown"}`;
+  }
+});
+
+void refreshVroidStatus(true);
+}

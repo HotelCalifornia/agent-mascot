@@ -1,0 +1,14 @@
+{
+  "name": "agent-mascot",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=@agent-mascot/mascot run tauri dev",
+    "build": "npm --workspace=@agent-mascot/mascot run tauri build",
+    "dev:web": "npm --workspace=@agent-mascot/mascot run dev",
+    "typecheck": "npm --workspaces --if-present run typecheck"
+  }
+}

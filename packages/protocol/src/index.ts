@@ -1,0 +1,31 @@
+export type MascotState =
+  | "idle"
+  | "thinking"
+  | "working"
+  | "speaking"
+  | "asking"
+  | "success"
+  | "error";
+
+export interface MascotEvent {
+  state: MascotState;
+  /** Short human-readable label (e.g. tool name or status) */
+  detail?: string;
+  /** OpenCode session ID associated with this event */
+  sessionId?: string;
+  /** Tool name when state === "working" */
+  toolName?: string;
+  /** Source event type from OpenCode */
+  sourceEvent?: string;
+  /** Optional model URL override when spawning a session window */
+  modelUrl?: string;
+  /** Optional context window usage stats */
+  contextUsage?: {
+    used: number;
+    limit: number;
+  };
+  /** Epoch ms timestamp */
+  timestamp: number;
+}
+
+export const DEFAULT_BRIDGE_URL = "http://127.0.0.1:47890";

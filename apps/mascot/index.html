@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Mascot</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="mascot-canvas"></canvas>
+
+      <div id="speech-bubble" class="speech-bubble hidden">
+        <div class="speech-bubble-header">
+          <span id="speech-title" class="speech-title">Output</span>
+          <div class="speech-header-actions">
+            <span id="context-ring" class="context-ring hidden" data-tooltip="Context window usage">
+              <svg viewBox="0 0 18 18" width="16" height="16">
+                <circle class="context-ring-bg" cx="9" cy="9" r="6.5" />
+                <circle id="context-ring-fill" class="context-ring-fill" cx="9" cy="9" r="6.5" />
+              </svg>
+            </span>
+            <button id="speech-close" class="icon-btn speech-close-btn" title="Dismiss">✕</button>
+          </div>
+        </div>
+        <div id="speech-content" class="speech-content">
+          <span id="speech-text"></span>
+        </div>
+        <div id="command-menu" class="command-menu hidden"></div>
+        <form id="reply-form" class="reply-form">
+          <textarea
+            id="reply-input"
+            class="reply-input"
+            rows="1"
+            placeholder="Reply to session... (Shift+Enter for newline)"
+            autocomplete="off"
+          ></textarea>
+          <button id="reply-send" type="submit" class="reply-send-btn" title="Send reply">
+            ↑
+          </button>
+        </form>
+      </div>
+
+      <div id="hud" class="hud">
+        <div class="hud-row">
+          <span id="state-badge" class="badge state-idle">idle</span>
+          <button id="chat-btn" class="icon-btn" title="Send a message to this session">
+            💬
+          </button>
+          <button id="sessions-btn" class="icon-btn" title="Bind or create OpenCode session">
+            ⚡
+          </button>
+          <button id="drag-handle" class="icon-btn" title="Drag window (or Shift+Drag anywhere)">
+            ✥
+          </button>
+          <label class="icon-btn" title="Load .vrm model">
+            VRM
+            <input id="vrm-file-input" type="file" accept=".vrm" hidden />
+          </label>
+          <button id="vroid-btn" class="icon-btn" title="Connect VRoid Hub">
+            Hub
+          </button>
+        </div>
+
+        <div class="state-strip" title="Preview mascot states">
+          <button data-state="idle">idle</button>
+          <button data-state="thinking">think</button>
+          <button data-state="working">work</button>
+          <button data-state="speaking">speak</button>
+          <button data-state="asking">ask</button>
+          <button data-state="success">done</button>
+          <button data-state="error">err</button>
+        </div>
+      </div>
+      <div id="sessions-modal" class="vroid-modal hidden">
+        <div class="vroid-header">
+          <span>Sessions</span>
+          <button id="sessions-close" class="icon-btn">✕</button>
+        </div>
+        <button id="session-new-btn" class="session-new-btn">+ New Session</button>
+        <div id="sessions-list" class="sessions-list"></div>
+      </div>
+
+      <div id="vroid-modal" class="vroid-modal hidden">
+        <div class="vroid-header">
+          <span>VRoid Hub</span>
+          <button id="vroid-close" class="icon-btn">✕</button>
+        </div>
+        <div id="vroid-status" class="vroid-status">Not connected</div>
+        <input
+          id="vroid-client-id"
+          type="text"
+          placeholder="OAuth Client ID"
+          autocomplete="off"
+        />
+        <input
+          id="vroid-client-secret"
+          type="password"
+          placeholder="OAuth Client Secret"
+          autocomplete="off"
+        />
+        <div class="vroid-actions">
+          <button id="vroid-auth-btn" class="icon-btn">Save &amp; Sign In</button>
+        </div>
+        <input
+          id="vroid-model-input"
+          type="text"
+          placeholder="Model URL or ID"
+          value="https://hub.vroid.com/en/characters/8700570025079418267/models/7652662033117032632"
+        />
+        <div class="vroid-actions">
+          <button id="vroid-load-btn" class="icon-btn">Load Model</button>
+        </div>
+        <div class="vroid-hint">
+          Redirect URI: <code>http://127.0.0.1:47890/vroid/callback</code>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

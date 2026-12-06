@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""
+Automated VRM 1.0 Exporter for Blender 4.2+ / 5.x.
+Converts .blend models into rigged, morph-targeted VRM 1.0 files for Agent Mascot.
+"""
+
+import sys
+import os
+
+try:
+    import bpy
+except ImportError:
+    # If executed with regular python, re-execute using blender
+    import subprocess
+    script_path = os.path.abspath(__file__)
+    cmd = ["blender", "-b", "--python", script_path, "--"] + sys.argv[1:]
+    sys.exit(subprocess.call(cmd))
+
+def setup_vrm_for_armature(arm_obj, title, author="bruce5800"):
+    bpy.context.view_layer.objects.active = arm_obj
+    arm_obj.select_set(True)
+
+    # 1. Automatically map humanoid bones (Mixamo / standard naming)
+    bpy.ops.vrm.assign_vrm1_humanoid_human_bones_automatically(
+        armature_object_name=arm_obj.name
+    )
+
+    ext = arm_obj.data.vrm_addon_extension
+
+    # 2. Metadata
+    ext.vrm1.meta.vrm_name = title
+    ext.vrm1.meta.version = "1.0"
+    if not ext.vrm1.meta.authors:
+        ext.vrm1.meta.authors.add().value = author
+    else:
+        ext.vrm1.meta.authors[0].value = author
+
+    # 3. Shape Key / Morph Target Expression Binds
+    expr_map = {
+        "happy": ["expr_smile", "expr_laugh"],
+        "angry": ["expr_angry"],
+        "sad": ["expr_sad"],
+        "surprised": ["expr_surprised"],
+        "relaxed": ["expr_smile"],
+        "blink": ["expr_blink"],
+        "blink_left": ["expr_wink"],
+        "blink_right": ["expr_wink_r"],
+        "aa": ["viseme_a"],
+        "ih": ["viseme_i"],
+        "ou": ["viseme_u"],
+        "ee": ["viseme_e"],
+        "oh": ["viseme_o"],
+    }
+
+    preset = ext.vrm1.expressions.preset
+
+    # Collect meshes with shape keys
+    mesh_keys = {}
+    for obj in bpy.data.objects:
+        if obj.type == "MESH" and obj.data.shape_keys:
+            mesh_keys[obj.name] = [k.name for k in obj.data.shape_keys.key_blocks]
+
+    for vrm_preset_name, target_shapes in expr_map.items():
+        prop = getattr(preset, vrm_preset_name, None)
+        if not prop:
+            continue
+        # Clear existing binds
+        while len(prop.morph_target_binds) > 0:
+            prop.morph_target_binds.remove(0)
+
+        # Bind every mesh that has this shape key
+        for shape in target_shapes:
+            found_any = False
+            for mesh_name, keys in mesh_keys.items():
+                if shape in keys:
+                    bind = prop.morph_target_binds.add()
+                    bind.node.mesh_object_name = mesh_name
+                    bind.index = shape
+                    bind.weight = 1.0
+                    found_any = True
+            if found_any:
+                break
+
+
+def convert_model(blend_path, out_vrm_path, title):
+    print(f"\n==========================================")
+    print(f"Converting: {blend_path}")
+    print(f"Target:     {out_vrm_path}")
+    print(f"==========================================")
+
+    bpy.ops.wm.open_mainfile(filepath=blend_path)
+
+    arm_obj = None
+    for obj in bpy.data.objects:
+        if obj.type == "ARMATURE":
+            arm_obj = obj
+            break
+
+    if not arm_obj:
+        raise RuntimeError(f"No armature found in {blend_path}")
+
+    print(f"Configuring armature: {arm_obj.name}...")
+    setup_vrm_for_armature(arm_obj, title)
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_vrm_path)), exist_ok=True)
+    res = bpy.ops.export_scene.vrm(filepath=out_vrm_path)
+    size_mb = os.path.getsize(out_vrm_path) / (1024 * 1024)
+    print(f"Successfully exported {out_vrm_path} ({size_mb:.2f} MB)")
+
+
+def main():
+    args = sys.argv
+    if "--" in args:
+        user_args = args[args.index("--") + 1:]
+    else:
+        user_args = []
+
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    models_dir = os.path.join(repo_root, "apps", "mascot", "public", "models")
+
+    jobs = [
+        {
+            "blend": os.path.join(models_dir, "克妹与小柴", "克妹", "克妹_Q版_最终版.blend"),
+            "vrm": os.path.join(models_dir, "kemei.vrm"),
+            "title": "Kemei Q",
+        },
+        {
+            "blend": os.path.join(models_dir, "克妹与小柴", "小柴", "小柴_Q版_最终版.blend"),
+            "vrm": os.path.join(models_dir, "xiaochai.vrm"),
+            "title": "Xiaochai Q",
+        },
+    ]
+
+    for job in jobs:
+        if os.path.exists(job["blend"]):
+            convert_model(job["blend"], job["vrm"], job["title"])
+        else:
+            print(f"Warning: {job['blend']} not found, skipping.")
+
+if __name__ == "__main__":
+    main()

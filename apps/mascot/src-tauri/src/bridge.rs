@@ -1,0 +1,217 @@
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Mutex;
+
+use crate::sessions::SessionRegistry;
+use crate::vroid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingReply {
+    pub session_id: String,
+    pub text: String,
+}
+
+pub struct ReplyQueue {
+    items: Mutex<Vec<PendingReply>>,
+}
+
+impl ReplyQueue {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            items: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub async fn push(&self, reply: PendingReply) {
+        self.items.lock().await.push(reply);
+    }
+
+    pub async fn drain(&self) -> Vec<PendingReply> {
+        let mut items = self.items.lock().await;
+        std::mem::take(&mut *items)
+    }
+}
+
+#[tauri::command]
+pub async fn send_reply(
+    window: tauri::WebviewWindow,
+    session_id: Option<String>,
+    text: String,
+    queue: State<'_, Arc<ReplyQueue>>,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<(), String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let parent_label = window
+        .label()
+        .strip_prefix("bubble_")
+        .unwrap_or(window.label());
+    let resolved_sid = match session_id.filter(|s| !s.is_empty()) {
+        Some(sid) => sid,
+        None => registry
+            .session_id_for_label(parent_label)
+            .await
+            .ok_or_else(|| "No session bound to this window yet".to_string())?,
+    };
+    queue
+        .push(PendingReply {
+            session_id: resolved_sid,
+            text: trimmed.to_string(),
+        })
+        .await;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextUsage {
+    pub used: u64,
+    pub limit: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MascotEvent {
+    pub state: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    #[serde(default)]
+    pub source_event: Option<String>,
+    #[serde(default)]
+    pub model_url: Option<String>,
+    #[serde(default)]
+    pub context_usage: Option<ContextUsage>,
+    pub timestamp: u64,
+}
+
+pub async fn serve(app: AppHandle, addr: &str) {
+    let listener = match TcpListener::bind(addr).await {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("[agent-mascot] failed to bind bridge on {addr}: {err}");
+            return;
+        }
+    };
+
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            continue;
+        };
+        let app_handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            handle_connection(stream, app_handle).await;
+        });
+    }
+}
+
+async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
+    let mut buf = vec![0u8; 16 * 1024];
+    let Ok(n) = stream.read(&mut buf).await else {
+        return;
+    };
+    if n == 0 {
+        return;
+    }
+
+    let req = String::from_utf8_lossy(&buf[..n]);
+    let first_line = req.lines().next().unwrap_or("");
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let full_path = parts.next().unwrap_or("");
+    let (path, query) = full_path.split_once('?').unwrap_or((full_path, ""));
+
+    if method == "GET" && path == "/vroid/callback" {
+        let (code, html) = vroid::handle_oauth_callback(&app, query).await;
+        let status = if code == 200 {
+            "200 OK"
+        } else if code == 400 {
+            "400 Bad Request"
+        } else {
+            "500 Internal Server Error"
+        };
+        let response = format!(
+            "HTTP/1.1 {status}\r\n\
+             Content-Type: text/html; charset=utf-8\r\n\
+             Content-Length: {}\r\n\
+             Connection: close\r\n\r\n{html}",
+            html.len()
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+        return;
+    }
+
+    let (status, body) = if method == "GET" && path == "/health" {
+        ("200 OK", r#"{"ok":true}"#.to_string())
+    } else if method == "GET" && path == "/replies" {
+        let queue = app.state::<Arc<ReplyQueue>>();
+        let replies = queue.drain().await;
+        let json = serde_json::to_string(&replies).unwrap_or_else(|_| "[]".to_string());
+        ("200 OK", json)
+    } else if method == "POST" && path == "/sessions" {
+        let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
+        match serde_json::from_str::<Vec<crate::sessions::KnownSession>>(json_body) {
+            Ok(list) => {
+                let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                registry.set_known_sessions(list).await;
+                ("200 OK", r#"{"ok":true}"#.to_string())
+            }
+            Err(_) => (
+                "400 Bad Request",
+                r#"{"error":"invalid sessions json"}"#.to_string(),
+            ),
+        }
+    } else if method == "POST" && path == "/commands" {
+        let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
+        match serde_json::from_str::<Vec<crate::sessions::KnownCommand>>(json_body) {
+            Ok(list) => {
+                let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                registry.set_known_commands(list).await;
+                ("200 OK", r#"{"ok":true}"#.to_string())
+            }
+            Err(_) => (
+                "400 Bad Request",
+                r#"{"error":"invalid commands json"}"#.to_string(),
+            ),
+        }
+    } else if method == "POST" && path == "/event" {
+        let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
+        match serde_json::from_str::<MascotEvent>(json_body) {
+            Ok(event) => {
+                let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                registry.route_event(&app, event).await;
+                ("200 OK", r#"{"ok":true}"#.to_string())
+            }
+            Err(_) => (
+                "400 Bad Request",
+                r#"{"error":"invalid mascot event json"}"#.to_string(),
+            ),
+        }
+    } else if method == "OPTIONS" {
+        ("204 No Content", String::new())
+    } else {
+        ("404 Not Found", r#"{"error":"not found"}"#.to_string())
+    };
+
+    let response = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: application/json\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
+         Access-Control-Allow-Headers: Content-Type\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+}

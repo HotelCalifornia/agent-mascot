@@ -1,0 +1,489 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tokio::sync::Mutex;
+
+use crate::bridge::MascotEvent;
+
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+
+struct SessionEntry {
+    label: String,
+    last_seen: Instant,
+    is_idle: bool,
+    last_event: Option<MascotEvent>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BubblePayload {
+    pub title: String,
+    pub detail: String,
+    pub visible: bool,
+    #[serde(default)]
+    pub context_usage: Option<crate::bridge::ContextUsage>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct KnownSession {
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct KnownCommand {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+pub struct SessionRegistry {
+    sessions: Mutex<HashMap<String, SessionEntry>>,
+    bubbles: Mutex<HashMap<String, BubblePayload>>,
+    bubble_create_lock: Mutex<()>,
+    known_sessions: Mutex<Vec<KnownSession>>,
+    known_commands: Mutex<Vec<KnownCommand>>,
+    spawn_counter: Mutex<u32>,
+}
+
+impl SessionRegistry {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            sessions: Mutex::new(HashMap::new()),
+            bubbles: Mutex::new(HashMap::new()),
+            bubble_create_lock: Mutex::new(()),
+            known_sessions: Mutex::new(Vec::new()),
+            known_commands: Mutex::new(Vec::new()),
+            spawn_counter: Mutex::new(0),
+        })
+    }
+
+    pub async fn set_known_commands(&self, list: Vec<KnownCommand>) {
+        *self.known_commands.lock().await = list;
+    }
+
+    pub async fn get_known_commands(&self) -> Vec<KnownCommand> {
+        self.known_commands.lock().await.clone()
+    }
+
+    pub async fn set_known_sessions(&self, list: Vec<KnownSession>) {
+        *self.known_sessions.lock().await = list;
+    }
+
+    pub async fn get_known_sessions(&self) -> Vec<KnownSession> {
+        self.known_sessions.lock().await.clone()
+    }
+
+    pub async fn bind_label_to_session(&self, label: &str, session_id: String) {
+        let mut sessions = self.sessions.lock().await;
+        sessions.retain(|_, e| e.label != label);
+        sessions.insert(
+            session_id,
+            SessionEntry {
+                label: label.to_string(),
+                last_seen: Instant::now(),
+                is_idle: true,
+                last_event: None,
+            },
+        );
+    }
+
+    pub async fn rename_known_session(&self, session_id: &str, title: String) {
+        let mut known = self.known_sessions.lock().await;
+        if let Some(s) = known.iter_mut().find(|s| s.id == session_id) {
+            s.title = Some(title);
+        }
+    }
+
+    pub async fn unbind_and_remove_session(&self, app: &AppHandle, session_id: &str) {
+        let label_opt = {
+            let mut sessions = self.sessions.lock().await;
+            sessions.remove(session_id).map(|e| e.label)
+        };
+        {
+            let mut known = self.known_sessions.lock().await;
+            known.retain(|s| s.id != session_id);
+        }
+        if let Some(label) = label_opt {
+            let bubble_label = format!("bubble_{label}");
+            if label != "main" {
+                if let Some(win) = app.get_webview_window(&label) {
+                    let _ = win.close();
+                }
+                if let Some(bwin) = app.get_webview_window(&bubble_label) {
+                    let _ = bwin.close();
+                }
+            } else if let Some(bwin) = app.get_webview_window(&bubble_label) {
+                let _ = bwin.hide();
+            }
+        }
+    }
+
+    pub async fn route_event(&self, app: &AppHandle, event: MascotEvent) {
+        let Some(session_id) = event.session_id.clone().filter(|s| !s.is_empty()) else {
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.emit("mascot://state", &event);
+            }
+            return;
+        };
+
+        let label = self.ensure_window_for_session(app, &session_id, &event).await;
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.emit("mascot://state", &event);
+        }
+    }
+
+    async fn ensure_window_for_session(
+        &self,
+        app: &AppHandle,
+        session_id: &str,
+        event: &MascotEvent,
+    ) -> String {
+        let now = Instant::now();
+        let is_idle = event.state == "idle";
+        let mut sessions = self.sessions.lock().await;
+
+        // 1. Existing session whose window is still open
+        if let Some(entry) = sessions.get_mut(session_id) {
+            if app.get_webview_window(&entry.label).is_some() {
+                entry.last_seen = now;
+                entry.is_idle = is_idle;
+                entry.last_event = Some(event.clone());
+                return entry.label.clone();
+            }
+            sessions.remove(session_id);
+        }
+
+        // 2. Check if the default "main" window is free
+        let main_in_use = sessions.values().any(|e| {
+            e.label == "main" && app.get_webview_window("main").is_some()
+        });
+
+        if !main_in_use && app.get_webview_window("main").is_some() {
+            sessions.insert(
+                session_id.to_string(),
+                SessionEntry {
+                    label: "main".to_string(),
+                    last_seen: now,
+                    is_idle,
+                    last_event: Some(event.clone()),
+                },
+            );
+            return "main".to_string();
+        }
+
+        // 3. Otherwise spawn a dedicated window for this session
+        let label = sanitize_label(session_id);
+        if app.get_webview_window(&label).is_none() {
+            let mut counter = self.spawn_counter.lock().await;
+            *counter += 1;
+            let offset_idx = ((*counter - 1) % 5 + 1) as f64;
+            drop(counter);
+
+            let (lx, ly) = if let Some(main_win) = app.get_webview_window("main") {
+                let scale = main_win.scale_factor().unwrap_or(1.0);
+                let pos = main_win
+                    .outer_position()
+                    .unwrap_or(tauri::PhysicalPosition::new(100, 100));
+                let base_lx = pos.x as f64 / scale;
+                let base_ly = pos.y as f64 / scale;
+                let step = 320.0 + 16.0;
+                ((base_lx - step * offset_idx).max(16.0), base_ly)
+            } else {
+                (100.0, 100.0)
+            };
+
+            let app_url = match event.model_url.as_deref() {
+                Some(m) if !m.is_empty() => format!("index.html?model={m}"),
+                _ => "index.html".to_string(),
+            };
+
+            if let Ok(win) = WebviewWindowBuilder::new(
+                app,
+                &label,
+                WebviewUrl::App(app_url.into()),
+            )
+            .title("Agent Mascot")
+            .inner_size(320.0, 420.0)
+            .position(lx, ly)
+            .transparent(true)
+            .decorations(false)
+            .always_on_top(true)
+            .shadow(false)
+            .resizable(true)
+            .build() {
+                crate::configure_macos_overlay_window(&win);
+            }
+        }
+
+        sessions.insert(
+            session_id.to_string(),
+            SessionEntry {
+                label: label.clone(),
+                last_seen: now,
+                is_idle,
+                last_event: Some(event.clone()),
+            },
+        );
+
+        // Prune any untracked secondary windows and orphaned companion bubble windows
+        for (win_label, win) in app.webview_windows() {
+            if let Some(parent) = win_label.strip_prefix("bubble_") {
+                if app.get_webview_window(parent).is_none() {
+                    let _ = win.close();
+                }
+            } else if win_label != "main" && !sessions.values().any(|e| e.label == win_label) {
+                let _ = win.close();
+            }
+        }
+
+        label
+    }
+
+    pub async fn initial_state_for_label(&self, label: &str) -> Option<MascotEvent> {
+        let sessions = self.sessions.lock().await;
+        sessions
+            .values()
+            .find(|e| e.label == label)
+            .and_then(|e| e.last_event.clone())
+    }
+
+    pub async fn session_id_for_label(&self, label: &str) -> Option<String> {
+        let sessions = self.sessions.lock().await;
+        if let Some((sid, _)) = sessions.iter().find(|(_, e)| e.label == label) {
+            return Some(sid.clone());
+        }
+        // Fallback: if this is the main window and a session exists, pick the most recently seen
+        if label == "main" {
+            return sessions
+                .iter()
+                .max_by_key(|(_, e)| e.last_seen)
+                .map(|(sid, _)| sid.clone());
+        }
+        None
+    }
+
+    pub async fn sweep_idle(&self, app: &AppHandle) {
+        let now = Instant::now();
+        let mut to_close: Vec<String> = Vec::new();
+
+        {
+            let mut sessions = self.sessions.lock().await;
+            let mut expired_keys = Vec::new();
+
+            for (sid, entry) in sessions.iter() {
+                let elapsed = now.duration_since(entry.last_seen);
+                if entry.is_idle && elapsed >= IDLE_TIMEOUT {
+                    expired_keys.push(sid.clone());
+                    if entry.label != "main" {
+                        to_close.push(entry.label.clone());
+                    }
+                }
+            }
+
+            for k in expired_keys {
+                sessions.remove(&k);
+            }
+        }
+
+        for label in to_close {
+            if let Some(win) = app.get_webview_window(&label) {
+                let _ = win.close();
+            }
+            let bubble_label = format!("bubble_{label}");
+            if let Some(bwin) = app.get_webview_window(&bubble_label) {
+                let _ = bwin.close();
+            }
+        }
+    }
+}
+
+pub async fn run_idle_sweeper(app: AppHandle, registry: Arc<SessionRegistry>) {
+    let mut interval = tokio::time::interval(SWEEP_INTERVAL);
+    loop {
+        interval.tick().await;
+        registry.sweep_idle(&app).await;
+    }
+}
+
+fn sanitize_label(session_id: &str) -> String {
+    let clean: String = session_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    format!("mascot_{clean}")
+}
+
+#[tauri::command]
+pub async fn list_known_commands(
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<Vec<KnownCommand>, String> {
+    Ok(registry.get_known_commands().await)
+}
+
+#[tauri::command]
+pub async fn list_known_sessions(
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<Vec<KnownSession>, String> {
+    Ok(registry.get_known_sessions().await)
+}
+
+#[tauri::command]
+pub async fn bind_window_session(
+    window: WebviewWindow,
+    session_id: String,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<(), String> {
+    registry
+        .bind_label_to_session(window.label(), session_id)
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn rename_session(
+    session_id: String,
+    title: String,
+    registry: State<'_, Arc<SessionRegistry>>,
+    queue: State<'_, Arc<crate::bridge::ReplyQueue>>,
+) -> Result<(), String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    registry
+        .rename_known_session(&session_id, trimmed.to_string())
+        .await;
+    queue
+        .push(crate::bridge::PendingReply {
+            session_id: format!("__rename__:{session_id}"),
+            text: trimmed.to_string(),
+        })
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_session(
+    app: AppHandle,
+    session_id: String,
+    registry: State<'_, Arc<SessionRegistry>>,
+    queue: State<'_, Arc<crate::bridge::ReplyQueue>>,
+) -> Result<(), String> {
+    registry.unbind_and_remove_session(&app, &session_id).await;
+    queue
+        .push(crate::bridge::PendingReply {
+            session_id: "__delete__".to_string(),
+            text: session_id,
+        })
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn create_new_session(
+    queue: State<'_, Arc<crate::bridge::ReplyQueue>>,
+) -> Result<(), String> {
+    queue
+        .push(crate::bridge::PendingReply {
+            session_id: "__create__".to_string(),
+            text: String::new(),
+        })
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_initial_state(
+    window: WebviewWindow,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<Option<MascotEvent>, String> {
+    Ok(registry.initial_state_for_label(window.label()).await)
+}
+
+#[tauri::command]
+pub async fn get_initial_bubble(
+    window: WebviewWindow,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<Option<BubblePayload>, String> {
+    let bubbles = registry.bubbles.lock().await;
+    Ok(bubbles.get(window.label()).cloned())
+}
+
+#[tauri::command]
+pub async fn update_bubble(
+    app: AppHandle,
+    window: WebviewWindow,
+    title: String,
+    detail: String,
+    visible: bool,
+    context_usage: Option<crate::bridge::ContextUsage>,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<(), String> {
+    if window.label().starts_with("bubble_") {
+        return Ok(());
+    }
+    let bubble_label = format!("bubble_{}", window.label());
+    let payload = BubblePayload {
+        title,
+        detail,
+        visible,
+        context_usage,
+    };
+
+    {
+        let mut bubbles = registry.bubbles.lock().await;
+        bubbles.insert(bubble_label.clone(), payload.clone());
+    }
+
+    if !visible {
+        if let Some(bwin) = app.get_webview_window(&bubble_label) {
+            let _ = bwin.hide();
+        }
+        return Ok(());
+    }
+
+    let _create_guard = registry.bubble_create_lock.lock().await;
+
+    if let Some(bwin) = app.get_webview_window(&bubble_label) {
+        let _ = bwin.show();
+        let _ = bwin.emit("mascot://bubble", &payload);
+        return Ok(());
+    }
+
+    // Position the bubble window directly above the mascot window
+    let bubble_w = 340.0;
+    let bubble_h = 220.0;
+    let (bx, by) = if let (Ok(pos), Ok(scale)) = (window.outer_position(), window.scale_factor()) {
+        let mx = pos.x as f64 / scale;
+        let my = pos.y as f64 / scale;
+        ((mx - 10.0).max(16.0), (my - bubble_h - 8.0).max(36.0))
+    } else {
+        (100.0, 100.0)
+    };
+
+    if let Ok(bwin) = WebviewWindowBuilder::new(
+        &app,
+        &bubble_label,
+        WebviewUrl::App("index.html?mode=bubble".into()),
+    )
+    .title("Agent Response")
+    .inner_size(bubble_w, bubble_h)
+    .position(bx, by)
+    .transparent(true)
+    .decorations(false)
+    .always_on_top(true)
+    .shadow(false)
+    .resizable(true)
+    .build()
+    {
+        crate::configure_macos_overlay_window(&bwin);
+        let _ = bwin.emit("mascot://bubble", &payload);
+    }
+
+    Ok(())
+}

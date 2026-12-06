@@ -1,0 +1,24 @@
+{
+  "name": "@agent-mascot/mascot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@agent-mascot/protocol": "*",
+    "@pixiv/three-vrm": "^3.6.1",
+    "@tauri-apps/api": "^2.13.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/three": "^0.187.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0"
+  }
+}

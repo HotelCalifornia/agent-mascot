@@ -1,0 +1,11 @@
+node_modules/
+dist/
+target/
+*.dmg
+*.app
+.DS_Store
+
+# Third-party character models (bring your own; do not redistribute)
+apps/mascot/public/models/*.vrm
+public/models/*.vrm
+assets/source-models/
