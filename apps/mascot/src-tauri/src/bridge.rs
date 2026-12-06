@@ -51,6 +51,7 @@ impl ReplyQueue {
                 .or_else(|| item.session_id.strip_prefix("__action__:"))
                 .or_else(|| item.session_id.strip_prefix("__switch_model__:"))
                 .or_else(|| item.session_id.strip_prefix("__switch_agent__:"))
+                .or_else(|| item.session_id.strip_prefix("__switch_thinking__:"))
                 .unwrap_or(&item.session_id);
             let is_omp_create = item.session_id == "omp:__create__";
             let ok_prefix = prefix.map_or(true, |p| {
@@ -177,6 +178,30 @@ pub async fn switch_session_model(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn switch_thinking_level(
+    window: tauri::WebviewWindow,
+    level: String,
+    queue: State<'_, Arc<ReplyQueue>>,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<(), String> {
+    let parent_label = window
+        .label()
+        .strip_prefix("bubble_")
+        .unwrap_or(window.label());
+    let resolved_sid = registry
+        .session_id_for_label(parent_label)
+        .await
+        .ok_or_else(|| "No session bound to this window yet".to_string())?;
+    queue
+        .push(PendingReply {
+            session_id: format!("__switch_thinking__:{resolved_sid}"),
+            text: level,
+        })
+        .await;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MascotModelRef {
@@ -185,6 +210,8 @@ pub struct MascotModelRef {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub variants: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -212,6 +239,8 @@ pub struct MascotEvent {
     pub model: Option<MascotModelRef>,
     #[serde(default)]
     pub agent: Option<String>,
+    #[serde(default)]
+    pub thinking_level: Option<String>,
     #[serde(default)]
     pub context_usage: Option<ContextUsage>,
     #[serde(default)]
@@ -367,11 +396,19 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
             ),
         }
     } else if method == "POST" && path == "/agents" {
+        let mut harness = "opencode".to_string();
+        for pair in query.split('&').filter(|s| !s.is_empty()) {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "harness" && !v.is_empty() {
+                    harness = urlencoding_decode(v);
+                }
+            }
+        }
         let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
         match serde_json::from_str::<Vec<crate::sessions::KnownAgent>>(json_body) {
             Ok(list) => {
                 let registry = app.state::<std::sync::Arc<SessionRegistry>>();
-                registry.set_known_agents(list).await;
+                registry.set_known_agents(&harness, list).await;
                 ("200 OK", r#"{"ok":true}"#.to_string())
             }
             Err(_) => (

@@ -37,6 +37,8 @@ if (isBubbleMode) {
   const modelMenu = document.getElementById("model-menu") as HTMLDivElement | null;
   const agentPill = document.getElementById("agent-pill") as HTMLButtonElement | null;
   const agentMenu = document.getElementById("agent-menu") as HTMLDivElement | null;
+  const thinkingPill = document.getElementById("thinking-pill") as HTMLButtonElement | null;
+  const thinkingMenu = document.getElementById("thinking-menu") as HTMLDivElement | null;
   const promptActionsEl = document.getElementById("prompt-actions") as HTMLDivElement | null;
   const replyForm = document.getElementById("reply-form") as HTMLFormElement | null;
   const replyInput = document.getElementById("reply-input") as HTMLTextAreaElement | null;
@@ -138,6 +140,7 @@ if (isBubbleMode) {
     visible: boolean;
     model?: MascotModelRef | null;
     agent?: string | null;
+    thinkingLevel?: string | null;
     contextUsage?: { used: number; limit: number } | null;
     promptActions?: MascotPromptAction | null;
   };
@@ -152,8 +155,68 @@ if (isBubbleMode) {
   let lastKnownUsage: { used: number; limit: number } | null = null;
   let lastKnownModel: MascotModelRef | null = null;
   let lastKnownAgent: string | null = null;
+  let lastKnownThinking: string | null = null;
   let knownAgentsCache: KnownAgentItem[] = [];
   let activePromptActions: MascotPromptAction | null = null;
+
+  const DEFAULT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
+
+  const updateThinkingPill = (level?: string | null) => {
+    if (!thinkingPill) return;
+    if (level) {
+      lastKnownThinking = level;
+    }
+    const hasVariants = (lastKnownModel?.variants?.length ?? 0) > 0;
+    const effective = lastKnownThinking ?? (hasVariants ? "default" : null);
+    if (!effective) {
+      thinkingPill.classList.add("hidden");
+      return;
+    }
+    thinkingPill.textContent = effective;
+    thinkingPill.title = `Thinking: ${effective}`;
+    thinkingPill.setAttribute("data-tooltip", `Thinking: ${effective} (click to switch)`);
+    thinkingPill.classList.remove("hidden");
+  };
+
+  if (thinkingPill && thinkingMenu) {
+    thinkingPill.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      agentMenu?.classList.add("hidden");
+      modelMenu?.classList.add("hidden");
+      if (!thinkingMenu.classList.contains("hidden")) {
+        thinkingMenu.classList.add("hidden");
+        return;
+      }
+      const levels =
+        lastKnownModel?.variants && lastKnownModel.variants.length > 0
+          ? lastKnownModel.variants
+          : DEFAULT_THINKING_LEVELS;
+      thinkingMenu.innerHTML = "";
+      for (const lvl of levels) {
+        const isCurrent = lastKnownThinking === lvl;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `command-item${isCurrent ? " active" : ""}`;
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "command-name";
+        nameSpan.textContent = lvl;
+        btn.appendChild(nameSpan);
+        btn.addEventListener("mousedown", async (ev) => {
+          if (ev.button !== 0) return;
+          ev.preventDefault();
+          thinkingMenu.classList.add("hidden");
+          updateThinkingPill(lvl);
+          if (isTauri()) {
+            await invoke("switch_thinking_level", { level: lvl });
+          }
+        });
+        thinkingMenu.appendChild(btn);
+      }
+      thinkingMenu.classList.remove("hidden");
+    });
+  }
 
   const DEFAULT_AGENT_PALETTE = [
     "#38bdf8",
@@ -316,9 +379,9 @@ if (isBubbleMode) {
       }
       if (!isTauri()) return;
       try {
-        const models = await invoke<Array<{ id: string; providerID: string; name?: string }>>(
-          "list_known_models",
-        );
+        const models = await invoke<
+          Array<{ id: string; providerID: string; name?: string; variants?: string[] }>
+        >("list_known_models");
         if (models.length === 0) return;
         modelMenu.innerHTML = "";
 
@@ -327,7 +390,7 @@ if (isBubbleMode) {
           lastKnownModel?.providerID === m.providerID;
 
         const appendModelBtn = (
-          m: { id: string; providerID: string; name?: string },
+          m: { id: string; providerID: string; name?: string; variants?: string[] },
           isCurrent: boolean,
         ) => {
           const btn = document.createElement("button");
@@ -349,6 +412,7 @@ if (isBubbleMode) {
               providerID: m.providerID,
               id: m.id,
               name: m.name || m.id,
+              variants: m.variants,
             };
             updateModelPill(nextModel);
             await invoke("switch_session_model", {
@@ -508,6 +572,7 @@ if (isBubbleMode) {
     if (speechTitle) speechTitle.textContent = payload.title;
     updateAgentPill(payload.agent);
     updateModelPill(payload.model);
+    updateThinkingPill(payload.thinkingLevel);
     updateContextRing(payload.contextUsage);
     renderPromptActions(payload.promptActions);
     if (payload.detail) {
@@ -914,6 +979,7 @@ if (chatBtn) {
         visible: true,
         model: null,
         agent: null,
+        thinkingLevel: null,
       });
     } else {
       bubble.classList.remove("hidden");
@@ -1006,6 +1072,7 @@ function applyMascotEvent(event: MascotEvent) {
         visible: true,
         model: event.model ?? null,
         agent: event.agent ?? null,
+        thinkingLevel: event.thinkingLevel ?? null,
         contextUsage: event.contextUsage ?? null,
         promptActions: event.promptActions ?? null,
       });
@@ -1025,6 +1092,7 @@ function applyMascotEvent(event: MascotEvent) {
         visible: false,
         model: null,
         agent: null,
+        thinkingLevel: null,
         contextUsage: null,
         promptActions: null,
       });

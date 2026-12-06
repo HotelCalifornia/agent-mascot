@@ -17,8 +17,10 @@ const sessionTextBuffers = new Map<string, string>();
 const sessionContextUsage = new Map<string, { used: number; limit: number }>();
 const sessionActiveModel = new Map<string, MascotModelRef>();
 const sessionActiveAgent = new Map<string, string>();
+const sessionThinkingLevel = new Map<string, string>();
 const modelContextLimits = new Map<string, number>();
 const modelDisplayNames = new Map<string, string>();
+const modelVariants = new Map<string, string[]>();
 
 /**
  * Converts internal tool names into friendly, natural status descriptions.
@@ -129,6 +131,7 @@ function mapOpenCodeEvent(event: Record<string, unknown>): MascotEvent | null {
     contextUsage: sessionId ? sessionContextUsage.get(sessionId) : undefined,
     model: sessionId ? sessionActiveModel.get(sessionId) : undefined,
     agent: sessionId ? sessionActiveAgent.get(sessionId) : undefined,
+    thinkingLevel: sessionId ? sessionThinkingLevel.get(sessionId) : undefined,
     timestamp: Date.now(),
   });
 
@@ -349,9 +352,12 @@ export default Plugin.define({
             if (candidate > 0) {
               used = candidate;
               lastMsg = m;
-              const msgAgent = (m as unknown as { agent?: string }).agent;
-              if (msgAgent) {
-                sessionActiveAgent.set(sessionId, msgAgent);
+              const msgMeta = m as unknown as { agent?: string; variant?: string };
+              if (msgMeta.agent) {
+                sessionActiveAgent.set(sessionId, msgMeta.agent);
+              }
+              if (msgMeta.variant) {
+                sessionThinkingLevel.set(sessionId, msgMeta.variant);
               }
               break;
             }
@@ -404,6 +410,7 @@ export default Plugin.define({
               providerID: modelRef.providerID ?? "",
               id: modelRef.id,
               name: modelDisplayNames.get(key) ?? modelRef.id,
+              variants: modelVariants.get(key),
             });
           }
         } catch {
@@ -490,8 +497,22 @@ export default Plugin.define({
       }
       try {
         const rawModels = (await ctx.model.list()) as unknown as
-          | Array<{ id?: string; providerID?: string; name?: string; limit?: { context?: number } }>
-          | { data?: Array<{ id?: string; providerID?: string; name?: string; limit?: { context?: number } }> };
+          | Array<{
+              id?: string;
+              providerID?: string;
+              name?: string;
+              limit?: { context?: number };
+              variants?: Array<{ id?: string }>;
+            }>
+          | {
+              data?: Array<{
+                id?: string;
+                providerID?: string;
+                name?: string;
+                limit?: { context?: number };
+                variants?: Array<{ id?: string }>;
+              }>;
+            };
         const models = Array.isArray(rawModels)
           ? rawModels
           : Array.isArray(rawModels?.data)
@@ -507,10 +528,19 @@ export default Plugin.define({
             if (m.name) {
               modelDisplayNames.set(mKey, m.name);
             }
+            const variants = Array.isArray(m.variants)
+              ? m.variants
+                  .map((v) => v.id)
+                  .filter((id): id is string => typeof id === "string" && id.length > 0)
+              : [];
+            if (variants.length > 0) {
+              modelVariants.set(mKey, variants);
+            }
             return {
               id: m.id!,
               providerID: m.providerID!,
               name: m.name || m.id!,
+              variants: variants.length > 0 ? variants : undefined,
             };
           });
         await fetch(`${endpoint}/models`, {
@@ -588,6 +618,20 @@ export default Plugin.define({
                 }
               } catch {
                 // Ignore create failure
+              }
+              continue;
+            }
+            if (reply.sessionId.startsWith("__switch_thinking__:") && reply.text) {
+              const targetSid = reply.sessionId.slice("__switch_thinking__:".length);
+              const nextLevel = reply.text.trim();
+              if (nextLevel) {
+                sessionThinkingLevel.set(targetSid, nextLevel);
+                await pushToMascot({
+                  state: "idle",
+                  sessionId: targetSid,
+                  thinkingLevel: nextLevel,
+                  timestamp: Date.now(),
+                });
               }
               continue;
             }
@@ -734,10 +778,12 @@ export default Plugin.define({
                   // Fall back to sending as a normal prompt if not a registered command
                 }
               }
+              const variant = sessionThinkingLevel.get(reply.sessionId);
               await ctx.session.prompt({
                 sessionID: reply.sessionId,
                 text: reply.text,
-              });
+                ...(variant ? { variant } : {}),
+              } as never);
             } catch {
               // Session may no longer exist; ignore
             }

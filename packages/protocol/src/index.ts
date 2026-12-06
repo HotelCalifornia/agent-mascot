@@ -24,6 +24,7 @@ export interface MascotModelRef {
   providerID: string;
   id: string;
   name?: string;
+  variants?: string[];
 }
 
 export interface MascotEvent {
@@ -40,8 +41,10 @@ export interface MascotEvent {
   modelUrl?: string;
   /** Active LLM model for this session */
   model?: MascotModelRef;
-  /** Active agent ID for this session */
+  /** Active agent ID (or omp mode) for this session */
   agent?: string;
+  /** Active thinking/reasoning level for this session */
+  thinkingLevel?: string;
   /** Optional context window usage stats */
   contextUsage?: {
     used: number;

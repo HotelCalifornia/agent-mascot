@@ -33,6 +33,8 @@ export type OmpEventHandler = (
 export interface OmpExtensionAPI {
   on: (eventName: string, handler: OmpEventHandler) => void;
   setModel?: (model: OmpModelInfo) => Promise<void> | void;
+  getThinkingLevel?: () => string | undefined;
+  setThinkingLevel?: (level: string) => void;
   sendUserMessage?: (
     text: string,
     options?: { deliverAs?: "steer" | "followUp" | string },

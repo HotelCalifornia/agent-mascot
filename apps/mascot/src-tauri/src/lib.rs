@@ -261,6 +261,7 @@ pub fn run() {
             bridge::submit_prompt_action,
             bridge::switch_session_model,
             bridge::switch_session_agent,
+            bridge::switch_thinking_level,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Agent Mascot");

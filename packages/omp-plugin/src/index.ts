@@ -76,6 +76,8 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
   let textBuffer = "";
   let lastContextUsage: { used: number; limit: number } | undefined;
   let lastModel: MascotModelRef | undefined;
+  let currentMode: "code" | "plan" = "code";
+  let lastThinkingLevel: string | undefined = pi.getThinkingLevel?.();
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let stopped = false;
 
@@ -93,6 +95,8 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
       toolName,
       sourceEvent,
       model: lastModel,
+      agent: currentMode,
+      thinkingLevel: lastThinkingLevel,
       contextUsage: lastContextUsage,
       timestamp: Date.now(),
     };
@@ -125,6 +129,31 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: sessionId }),
+      });
+    } catch {
+      // Ignore
+    }
+  };
+
+  const syncModes = async () => {
+    try {
+      await fetch(`${endpoint}/agents?harness=omp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify([
+          {
+            id: "code",
+            name: "code",
+            description: "Standard coding mode",
+            color: "#38bdf8",
+          },
+          {
+            id: "plan",
+            name: "plan",
+            description: "Read-only planning mode",
+            color: "#f59e0b",
+          },
+        ]),
       });
     } catch {
       // Ignore
@@ -170,6 +199,24 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
             await ctx.newSession?.();
             await upsertSession();
             await pushToMascot("idle", undefined, "session_start");
+            continue;
+          }
+          if (reply.sessionId === `__switch_thinking__:${sessionId}` && reply.text) {
+            const nextLevel = reply.text.trim();
+            if (nextLevel) {
+              pi.setThinkingLevel?.(nextLevel);
+              lastThinkingLevel = pi.getThinkingLevel?.() ?? nextLevel;
+              await pushToMascot("idle", undefined, "thinking_switched");
+            }
+            continue;
+          }
+          if (reply.sessionId === `__switch_agent__:${sessionId}` && reply.text) {
+            const nextMode = reply.text.trim() === "plan" ? "plan" : "code";
+            if (nextMode !== currentMode) {
+              currentMode = nextMode;
+              await pi.sendUserMessage?.("/plan");
+              await pushToMascot("idle", undefined, "mode_switched");
+            }
             continue;
           }
           if (reply.sessionId === `__switch_model__:${sessionId}` && reply.text) {
@@ -241,7 +288,9 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
     lastContextUsage = resolveContextUsage(ctx) ?? lastContextUsage;
     lastModel =
       toMascotModelRef(ctx.models?.current?.() ?? ctx.model) ?? lastModel;
+    lastThinkingLevel = pi.getThinkingLevel?.() ?? lastThinkingLevel ?? "off";
     await upsertSession();
+    await syncModes();
     await syncModels(ctx);
     await pushToMascot("idle", undefined, "session_start");
     startReplyPolling(ctx);
@@ -315,6 +364,7 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
     lastContextUsage = resolveContextUsage(ctx) ?? lastContextUsage;
     lastModel =
       toMascotModelRef(ctx.models?.current?.() ?? ctx.model) ?? lastModel;
+    lastThinkingLevel = pi.getThinkingLevel?.() ?? lastThinkingLevel;
     await pushToMascot("idle", textBuffer || undefined, "turn_end");
   });
 
@@ -322,6 +372,7 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
     lastContextUsage = resolveContextUsage(ctx) ?? lastContextUsage;
     lastModel =
       toMascotModelRef(ctx.models?.current?.() ?? ctx.model) ?? lastModel;
+    lastThinkingLevel = pi.getThinkingLevel?.() ?? lastThinkingLevel;
     await pushToMascot("idle", textBuffer || undefined, "agent_end");
   });
 

@@ -123,6 +123,18 @@ body,
   border-color: rgba(167, 139, 250, 0.65);
 }
 
+.thinking-pill {
+  max-width: 64px;
+  border-color: rgba(56, 189, 248, 0.3);
+  background: rgba(56, 189, 248, 0.12);
+  color: #bae6fd;
+}
+
+.thinking-pill:hover {
+  background: rgba(56, 189, 248, 0.26);
+  border-color: rgba(56, 189, 248, 0.65);
+}
+
 .model-menu {
   margin-top: 0;
   margin-bottom: 6px;
