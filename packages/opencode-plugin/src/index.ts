@@ -16,6 +16,7 @@ const callIdToToolName = new Map<string, string>();
 const sessionTextBuffers = new Map<string, string>();
 const sessionContextUsage = new Map<string, { used: number; limit: number }>();
 const sessionActiveModel = new Map<string, MascotModelRef>();
+const sessionActiveAgent = new Map<string, string>();
 const modelContextLimits = new Map<string, number>();
 const modelDisplayNames = new Map<string, string>();
 
@@ -127,6 +128,7 @@ function mapOpenCodeEvent(event: Record<string, unknown>): MascotEvent | null {
     sourceEvent: type,
     contextUsage: sessionId ? sessionContextUsage.get(sessionId) : undefined,
     model: sessionId ? sessionActiveModel.get(sessionId) : undefined,
+    agent: sessionId ? sessionActiveAgent.get(sessionId) : undefined,
     timestamp: Date.now(),
   });
 
@@ -347,6 +349,10 @@ export default Plugin.define({
             if (candidate > 0) {
               used = candidate;
               lastMsg = m;
+              const msgAgent = (m as unknown as { agent?: string }).agent;
+              if (msgAgent) {
+                sessionActiveAgent.set(sessionId, msgAgent);
+              }
               break;
             }
           }
@@ -516,6 +522,31 @@ export default Plugin.define({
       } catch {
         // Ignore if model list unavailable
       }
+      try {
+        const rawAgents = (await ctx.agent.list()) as unknown as
+          | Array<{ id?: string; name?: string; description?: string; mode?: string; hidden?: boolean }>
+          | { data?: Array<{ id?: string; name?: string; description?: string; mode?: string; hidden?: boolean }> };
+        const agents = Array.isArray(rawAgents)
+          ? rawAgents
+          : Array.isArray(rawAgents?.data)
+            ? rawAgents.data
+            : [];
+        const agentPayload = agents
+          .filter((a) => !a.hidden && a.mode !== "subagent" && (a.id || a.name))
+          .map((a) => ({
+            id: (a.id || a.name)!,
+            name: a.name || a.id!,
+            description: a.description || "",
+          }));
+        await fetch(`${endpoint}/agents`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(agentPayload),
+          signal: controller.signal,
+        });
+      } catch {
+        // Ignore if agent list unavailable
+      }
     };
     void syncSessions();
     const sessionSyncTimer = setInterval(() => void syncSessions(), 5000);
@@ -556,6 +587,28 @@ export default Plugin.define({
                 }
               } catch {
                 // Ignore create failure
+              }
+              continue;
+            }
+            if (reply.sessionId.startsWith("__switch_agent__:") && reply.text) {
+              const targetSid = reply.sessionId.slice("__switch_agent__:".length);
+              try {
+                const nextAgent = reply.text.trim();
+                if (nextAgent) {
+                  await ctx.session.switchAgent({
+                    sessionID: targetSid,
+                    agent: nextAgent,
+                  } as never);
+                  sessionActiveAgent.set(targetSid, nextAgent);
+                  await pushToMascot({
+                    state: "idle",
+                    sessionId: targetSid,
+                    agent: nextAgent,
+                    timestamp: Date.now(),
+                  });
+                }
+              } catch {
+                // Ignore agent switch failure
               }
               continue;
             }

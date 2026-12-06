@@ -35,6 +35,8 @@ if (isBubbleMode) {
   const contextRingFill = document.getElementById("context-ring-fill") as SVGCircleElement | null;
   const modelPill = document.getElementById("model-pill") as HTMLButtonElement | null;
   const modelMenu = document.getElementById("model-menu") as HTMLDivElement | null;
+  const agentPill = document.getElementById("agent-pill") as HTMLButtonElement | null;
+  const agentMenu = document.getElementById("agent-menu") as HTMLDivElement | null;
   const promptActionsEl = document.getElementById("prompt-actions") as HTMLDivElement | null;
   const replyForm = document.getElementById("reply-form") as HTMLFormElement | null;
   const replyInput = document.getElementById("reply-input") as HTMLTextAreaElement | null;
@@ -135,13 +137,95 @@ if (isBubbleMode) {
     detail: string;
     visible: boolean;
     model?: MascotModelRef | null;
+    agent?: string | null;
     contextUsage?: { used: number; limit: number } | null;
     promptActions?: MascotPromptAction | null;
   };
 
   let lastKnownUsage: { used: number; limit: number } | null = null;
   let lastKnownModel: MascotModelRef | null = null;
+  let lastKnownAgent: string | null = null;
   let activePromptActions: MascotPromptAction | null = null;
+
+  const updateAgentPill = (agent?: string | null) => {
+    if (!agentPill) return;
+    if (agent) {
+      lastKnownAgent = agent;
+    }
+    const effective = lastKnownAgent;
+    if (!effective) {
+      agentPill.classList.add("hidden");
+      return;
+    }
+    agentPill.textContent = effective;
+    agentPill.title = effective;
+    agentPill.setAttribute("data-tooltip", `Agent: ${effective} (click to switch)`);
+    agentPill.classList.remove("hidden");
+  };
+
+  if (agentPill && agentMenu) {
+    agentPill.addEventListener("mousedown", async (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      modelMenu?.classList.add("hidden");
+      if (!agentMenu.classList.contains("hidden")) {
+        agentMenu.classList.add("hidden");
+        return;
+      }
+      if (!isTauri()) return;
+      try {
+        const agents = await invoke<Array<{ id: string; name?: string; description?: string }>>(
+          "list_known_agents",
+        );
+        if (agents.length === 0) return;
+        agentMenu.innerHTML = "";
+
+        const appendAgentBtn = (
+          a: { id: string; name?: string; description?: string },
+          isCurrent: boolean,
+        ) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `command-item${isCurrent ? " active" : ""}`;
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "command-name";
+          nameSpan.textContent = a.name || a.id;
+          const descSpan = document.createElement("span");
+          descSpan.className = "command-desc";
+          descSpan.textContent = a.description || "";
+          btn.appendChild(nameSpan);
+          btn.appendChild(descSpan);
+          btn.addEventListener("mousedown", async (ev) => {
+            if (ev.button !== 0) return;
+            ev.preventDefault();
+            agentMenu.classList.add("hidden");
+            updateAgentPill(a.id);
+            await invoke("switch_session_agent", { agentId: a.id });
+          });
+          agentMenu.appendChild(btn);
+        };
+
+        const current = agents.find((a) => a.id === lastKnownAgent);
+        if (current) {
+          appendAgentBtn(current, true);
+        }
+        const rest = agents
+          .filter((a) => a.id !== lastKnownAgent)
+          .sort((a, b) =>
+            (a.name || a.id).localeCompare(b.name || b.id, undefined, {
+              sensitivity: "base",
+            }),
+          );
+        for (const a of rest) {
+          appendAgentBtn(a, false);
+        }
+        agentMenu.classList.remove("hidden");
+      } catch {
+        // Ignore agent list failure
+      }
+    });
+  }
 
   const updateModelPill = (model?: MascotModelRef | null) => {
     if (!modelPill) return;
@@ -165,6 +249,7 @@ if (isBubbleMode) {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      agentMenu?.classList.add("hidden");
       if (!modelMenu.classList.contains("hidden")) {
         modelMenu.classList.add("hidden");
         return;
@@ -361,6 +446,7 @@ if (isBubbleMode) {
       return;
     }
     if (speechTitle) speechTitle.textContent = payload.title;
+    updateAgentPill(payload.agent);
     updateModelPill(payload.model);
     updateContextRing(payload.contextUsage);
     renderPromptActions(payload.promptActions);
@@ -767,6 +853,7 @@ if (chatBtn) {
         detail: "",
         visible: true,
         model: null,
+        agent: null,
       });
     } else {
       bubble.classList.remove("hidden");
@@ -858,6 +945,7 @@ function applyMascotEvent(event: MascotEvent) {
         detail: cleanDetail,
         visible: true,
         model: event.model ?? null,
+        agent: event.agent ?? null,
         contextUsage: event.contextUsage ?? null,
         promptActions: event.promptActions ?? null,
       });
@@ -876,6 +964,7 @@ function applyMascotEvent(event: MascotEvent) {
         detail: "",
         visible: false,
         model: null,
+        agent: null,
         contextUsage: null,
         promptActions: null,
       });

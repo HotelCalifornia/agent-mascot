@@ -40,6 +40,8 @@ export interface MascotEvent {
   modelUrl?: string;
   /** Active LLM model for this session */
   model?: MascotModelRef;
+  /** Active agent ID for this session */
+  agent?: string;
   /** Optional context window usage stats */
   contextUsage?: {
     used: number;

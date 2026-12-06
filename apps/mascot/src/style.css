@@ -111,6 +111,18 @@ body,
   display: none;
 }
 
+.agent-pill {
+  max-width: 78px;
+  border-color: rgba(167, 139, 250, 0.32);
+  background: rgba(167, 139, 250, 0.14);
+  color: #ddd6fe;
+}
+
+.agent-pill:hover {
+  background: rgba(167, 139, 250, 0.28);
+  border-color: rgba(167, 139, 250, 0.65);
+}
+
 .model-menu {
   margin-top: 0;
   margin-bottom: 6px;

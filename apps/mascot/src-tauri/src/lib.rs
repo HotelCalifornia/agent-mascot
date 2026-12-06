@@ -252,6 +252,7 @@ pub fn run() {
             sessions::list_active_harnesses,
             sessions::list_known_commands,
             sessions::list_known_models,
+            sessions::list_known_agents,
             sessions::bind_window_session,
             sessions::create_new_session,
             sessions::rename_session,
@@ -259,6 +260,7 @@ pub fn run() {
             bridge::send_reply,
             bridge::submit_prompt_action,
             bridge::switch_session_model,
+            bridge::switch_session_agent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Agent Mascot");

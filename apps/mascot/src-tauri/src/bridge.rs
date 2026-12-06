@@ -50,6 +50,7 @@ impl ReplyQueue {
                 .or_else(|| item.session_id.strip_prefix("__close__:"))
                 .or_else(|| item.session_id.strip_prefix("__action__:"))
                 .or_else(|| item.session_id.strip_prefix("__switch_model__:"))
+                .or_else(|| item.session_id.strip_prefix("__switch_agent__:"))
                 .unwrap_or(&item.session_id);
             let is_omp_create = item.session_id == "omp:__create__";
             let ok_prefix = prefix.map_or(true, |p| {
@@ -124,6 +125,30 @@ pub async fn submit_prompt_action(
 }
 
 #[tauri::command]
+pub async fn switch_session_agent(
+    window: tauri::WebviewWindow,
+    agent_id: String,
+    queue: State<'_, Arc<ReplyQueue>>,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<(), String> {
+    let parent_label = window
+        .label()
+        .strip_prefix("bubble_")
+        .unwrap_or(window.label());
+    let resolved_sid = registry
+        .session_id_for_label(parent_label)
+        .await
+        .ok_or_else(|| "No session bound to this window yet".to_string())?;
+    queue
+        .push(PendingReply {
+            session_id: format!("__switch_agent__:{resolved_sid}"),
+            text: agent_id,
+        })
+        .await;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn switch_session_model(
     window: tauri::WebviewWindow,
     provider_id: String,
@@ -185,6 +210,8 @@ pub struct MascotEvent {
     pub model_url: Option<String>,
     #[serde(default)]
     pub model: Option<MascotModelRef>,
+    #[serde(default)]
+    pub agent: Option<String>,
     #[serde(default)]
     pub context_usage: Option<ContextUsage>,
     #[serde(default)]
@@ -337,6 +364,19 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
             Err(_) => (
                 "400 Bad Request",
                 r#"{"error":"invalid sessions json"}"#.to_string(),
+            ),
+        }
+    } else if method == "POST" && path == "/agents" {
+        let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
+        match serde_json::from_str::<Vec<crate::sessions::KnownAgent>>(json_body) {
+            Ok(list) => {
+                let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                registry.set_known_agents(list).await;
+                ("200 OK", r#"{"ok":true}"#.to_string())
+            }
+            Err(_) => (
+                "400 Bad Request",
+                r#"{"error":"invalid agents json"}"#.to_string(),
             ),
         }
     } else if method == "POST" && path == "/models" {
