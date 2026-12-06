@@ -20,10 +20,40 @@ def setup_vrm_for_armature(arm_obj, title, author="bruce5800"):
     bpy.context.view_layer.objects.active = arm_obj
     arm_obj.select_set(True)
 
-    # 1. Automatically map humanoid bones (Mixamo / standard naming)
-    bpy.ops.vrm.assign_vrm1_humanoid_human_bones_automatically(
-        armature_object_name=arm_obj.name
-    )
+    # 1. Map humanoid bones: use explicit MMD Japanese mapping if present, else auto-assign
+    bone_names = {b.name for b in arm_obj.data.bones}
+    if "頭" in bone_names and "腕.L" in bone_names and "腕.R" in bone_names:
+        mmd_map = {
+            "hips": "グルーブ" if "グルーブ" in bone_names else "センター",
+            "spine": "上半身",
+            "chest": "上半身2" if "上半身2" in bone_names else None,
+            "neck": "首",
+            "head": "頭",
+            "left_shoulder": "肩.L" if "肩.L" in bone_names else None,
+            "left_upper_arm": "腕.L",
+            "left_lower_arm": "ひじ.L",
+            "left_hand": "手首.L",
+            "right_shoulder": "肩.R" if "肩.R" in bone_names else None,
+            "right_upper_arm": "腕.R",
+            "right_lower_arm": "ひじ.R",
+            "right_hand": "手首.R",
+            "left_upper_leg": "足.L",
+            "left_lower_leg": "ひざ.L",
+            "left_foot": "足首.L",
+            "right_upper_leg": "足.R",
+            "right_lower_leg": "ひざ.R",
+            "right_foot": "足首.R",
+        }
+        hb = arm_obj.data.vrm_addon_extension.vrm1.humanoid.human_bones
+        for slot, bname in mmd_map.items():
+            if bname and bname in bone_names:
+                prop = getattr(hb, slot, None)
+                if prop is not None:
+                    prop.node.bone_name = bname
+    else:
+        bpy.ops.vrm.assign_vrm1_humanoid_human_bones_automatically(
+            armature_object_name=arm_obj.name
+        )
 
     ext = arm_obj.data.vrm_addon_extension
 
@@ -89,6 +119,11 @@ def convert_model(blend_path, out_vrm_path, title):
     print(f"==========================================")
 
     bpy.ops.wm.open_mainfile(filepath=blend_path)
+
+    # Remove hidden physics/rigidbody helper meshes (e.g. MMD collider capsules)
+    for obj in list(bpy.data.objects):
+        if obj.type == "MESH" and obj.hide_render and len(obj.data.materials) == 0:
+            bpy.data.objects.remove(obj, do_unlink=True)
 
     arm_obj = None
     for obj in bpy.data.objects:
