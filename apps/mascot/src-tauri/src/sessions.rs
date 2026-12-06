@@ -25,6 +25,8 @@ pub struct BubblePayload {
     pub detail: String,
     pub visible: bool,
     #[serde(default)]
+    pub model: Option<crate::bridge::MascotModelRef>,
+    #[serde(default)]
     pub context_usage: Option<crate::bridge::ContextUsage>,
     #[serde(default)]
     pub prompt_actions: Option<serde_json::Value>,
@@ -44,12 +46,23 @@ pub struct KnownCommand {
     pub description: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownModel {
+    pub id: String,
+    #[serde(rename = "providerID")]
+    pub provider_id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, SessionEntry>>,
     bubbles: Mutex<HashMap<String, BubblePayload>>,
     bubble_create_lock: Mutex<()>,
     known_sessions: Mutex<Vec<KnownSession>>,
     known_commands: Mutex<Vec<KnownCommand>>,
+    known_models: Mutex<Vec<KnownModel>>,
     dismissed_sessions: Mutex<HashSet<String>>,
     dismissed_path: Option<PathBuf>,
     active_harnesses: Mutex<HashMap<String, Instant>>,
@@ -76,6 +89,7 @@ impl SessionRegistry {
             bubble_create_lock: Mutex::new(()),
             known_sessions: Mutex::new(Vec::new()),
             known_commands: Mutex::new(Vec::new()),
+            known_models: Mutex::new(Vec::new()),
             dismissed_sessions: Mutex::new(dismissed),
             dismissed_path: Some(dismissed_path),
             active_harnesses: Mutex::new(HashMap::new()),
@@ -110,6 +124,14 @@ impl SessionRegistry {
 
     pub async fn get_known_commands(&self) -> Vec<KnownCommand> {
         self.known_commands.lock().await.clone()
+    }
+
+    pub async fn set_known_models(&self, list: Vec<KnownModel>) {
+        *self.known_models.lock().await = list;
+    }
+
+    pub async fn get_known_models(&self) -> Vec<KnownModel> {
+        self.known_models.lock().await.clone()
     }
 
     pub async fn set_known_sessions(&self, list: Vec<KnownSession>) {
@@ -406,6 +428,13 @@ pub async fn list_known_commands(
 }
 
 #[tauri::command]
+pub async fn list_known_models(
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<Vec<KnownModel>, String> {
+    Ok(registry.get_known_models().await)
+}
+
+#[tauri::command]
 pub async fn list_known_sessions(
     registry: State<'_, Arc<SessionRegistry>>,
 ) -> Result<Vec<KnownSession>, String> {
@@ -572,6 +601,7 @@ pub async fn update_bubble(
     title: String,
     detail: String,
     visible: bool,
+    model: Option<crate::bridge::MascotModelRef>,
     context_usage: Option<crate::bridge::ContextUsage>,
     prompt_actions: Option<serde_json::Value>,
     registry: State<'_, Arc<SessionRegistry>>,
@@ -584,6 +614,7 @@ pub async fn update_bubble(
         title,
         detail,
         visible,
+        model,
         context_usage,
         prompt_actions,
     };

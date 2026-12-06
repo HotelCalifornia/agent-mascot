@@ -49,6 +49,7 @@ impl ReplyQueue {
                 .strip_prefix("__rename__:")
                 .or_else(|| item.session_id.strip_prefix("__close__:"))
                 .or_else(|| item.session_id.strip_prefix("__action__:"))
+                .or_else(|| item.session_id.strip_prefix("__switch_model__:"))
                 .unwrap_or(&item.session_id);
             let is_omp_create = item.session_id == "omp:__create__";
             let ok_prefix = prefix.map_or(true, |p| {
@@ -122,6 +123,45 @@ pub async fn submit_prompt_action(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn switch_session_model(
+    window: tauri::WebviewWindow,
+    provider_id: String,
+    model_id: String,
+    queue: State<'_, Arc<ReplyQueue>>,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<(), String> {
+    let parent_label = window
+        .label()
+        .strip_prefix("bubble_")
+        .unwrap_or(window.label());
+    let resolved_sid = registry
+        .session_id_for_label(parent_label)
+        .await
+        .ok_or_else(|| "No session bound to this window yet".to_string())?;
+    let payload = serde_json::json!({
+        "providerID": provider_id,
+        "id": model_id,
+    });
+    queue
+        .push(PendingReply {
+            session_id: format!("__switch_model__:{resolved_sid}"),
+            text: payload.to_string(),
+        })
+        .await;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MascotModelRef {
+    #[serde(rename = "providerID")]
+    pub provider_id: String,
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextUsage {
@@ -143,6 +183,8 @@ pub struct MascotEvent {
     pub source_event: Option<String>,
     #[serde(default)]
     pub model_url: Option<String>,
+    #[serde(default)]
+    pub model: Option<MascotModelRef>,
     #[serde(default)]
     pub context_usage: Option<ContextUsage>,
     #[serde(default)]
@@ -295,6 +337,19 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
             Err(_) => (
                 "400 Bad Request",
                 r#"{"error":"invalid sessions json"}"#.to_string(),
+            ),
+        }
+    } else if method == "POST" && path == "/models" {
+        let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
+        match serde_json::from_str::<Vec<crate::sessions::KnownModel>>(json_body) {
+            Ok(list) => {
+                let registry = app.state::<std::sync::Arc<SessionRegistry>>();
+                registry.set_known_models(list).await;
+                ("200 OK", r#"{"ok":true}"#.to_string())
+            }
+            Err(_) => (
+                "400 Bad Request",
+                r#"{"error":"invalid models json"}"#.to_string(),
             ),
         }
     } else if method == "POST" && path == "/commands" {

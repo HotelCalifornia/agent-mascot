@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin";
 import {
   DEFAULT_BRIDGE_URL,
   type MascotEvent,
+  type MascotModelRef,
   type MascotPromptAction,
   type MascotPromptChoice,
   type MascotState,
@@ -14,7 +15,9 @@ interface PluginOptions {
 const callIdToToolName = new Map<string, string>();
 const sessionTextBuffers = new Map<string, string>();
 const sessionContextUsage = new Map<string, { used: number; limit: number }>();
+const sessionActiveModel = new Map<string, MascotModelRef>();
 const modelContextLimits = new Map<string, number>();
+const modelDisplayNames = new Map<string, string>();
 
 /**
  * Converts internal tool names into friendly, natural status descriptions.
@@ -123,6 +126,7 @@ function mapOpenCodeEvent(event: Record<string, unknown>): MascotEvent | null {
     toolName: resolvedToolName,
     sourceEvent: type,
     contextUsage: sessionId ? sessionContextUsage.get(sessionId) : undefined,
+    model: sessionId ? sessionActiveModel.get(sessionId) : undefined,
     timestamp: Date.now(),
   });
 
@@ -368,22 +372,33 @@ export default Plugin.define({
               limit = modelContextLimits.get(key)!;
             } else {
               const rawModels = (await ctx.model.list()) as unknown as
-                | Array<{ id?: string; providerID?: string; limit?: { context?: number } }>
-                | { data?: Array<{ id?: string; providerID?: string; limit?: { context?: number } }> };
+                | Array<{ id?: string; providerID?: string; name?: string; limit?: { context?: number } }>
+                | { data?: Array<{ id?: string; providerID?: string; name?: string; limit?: { context?: number } }> };
               const models = Array.isArray(rawModels)
                 ? rawModels
                 : Array.isArray(rawModels?.data)
                   ? rawModels.data
                   : [];
               for (const m of models) {
-                if (m.id && typeof m.limit?.context === "number") {
-                  modelContextLimits.set(`${m.providerID ?? ""}:${m.id}`, m.limit.context);
+                if (m.id) {
+                  const mKey = `${m.providerID ?? ""}:${m.id}`;
+                  if (typeof m.limit?.context === "number") {
+                    modelContextLimits.set(mKey, m.limit.context);
+                  }
+                  if (m.name) {
+                    modelDisplayNames.set(mKey, m.name);
+                  }
                 }
               }
               if (modelContextLimits.has(key)) {
                 limit = modelContextLimits.get(key)!;
               }
             }
+            sessionActiveModel.set(sessionId, {
+              providerID: modelRef.providerID ?? "",
+              id: modelRef.id,
+              name: modelDisplayNames.get(key) ?? modelRef.id,
+            });
           }
         } catch {
           // Keep default limit
@@ -467,6 +482,40 @@ export default Plugin.define({
       } catch {
         // Ignore if command list unavailable
       }
+      try {
+        const rawModels = (await ctx.model.list()) as unknown as
+          | Array<{ id?: string; providerID?: string; name?: string; limit?: { context?: number } }>
+          | { data?: Array<{ id?: string; providerID?: string; name?: string; limit?: { context?: number } }> };
+        const models = Array.isArray(rawModels)
+          ? rawModels
+          : Array.isArray(rawModels?.data)
+            ? rawModels.data
+            : [];
+        const modelPayload = models
+          .filter((m) => typeof m.id === "string" && typeof m.providerID === "string")
+          .map((m) => {
+            const mKey = `${m.providerID!}:${m.id!}`;
+            if (typeof m.limit?.context === "number") {
+              modelContextLimits.set(mKey, m.limit.context);
+            }
+            if (m.name) {
+              modelDisplayNames.set(mKey, m.name);
+            }
+            return {
+              id: m.id!,
+              providerID: m.providerID!,
+              name: m.name || m.id!,
+            };
+          });
+        await fetch(`${endpoint}/models`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(modelPayload),
+          signal: controller.signal,
+        });
+      } catch {
+        // Ignore if model list unavailable
+      }
     };
     void syncSessions();
     const sessionSyncTimer = setInterval(() => void syncSessions(), 5000);
@@ -507,6 +556,37 @@ export default Plugin.define({
                 }
               } catch {
                 // Ignore create failure
+              }
+              continue;
+            }
+            if (reply.sessionId.startsWith("__switch_model__:") && reply.text) {
+              const targetSid = reply.sessionId.slice("__switch_model__:".length);
+              try {
+                const ref = JSON.parse(reply.text) as {
+                  providerID: string;
+                  id: string;
+                };
+                if (ref.providerID && ref.id) {
+                  await ctx.session.switchModel({
+                    sessionID: targetSid,
+                    model: { providerID: ref.providerID, id: ref.id },
+                  } as never);
+                  const mKey = `${ref.providerID}:${ref.id}`;
+                  const updatedModel: MascotModelRef = {
+                    providerID: ref.providerID,
+                    id: ref.id,
+                    name: modelDisplayNames.get(mKey) ?? ref.id,
+                  };
+                  sessionActiveModel.set(targetSid, updatedModel);
+                  await pushToMascot({
+                    state: "idle",
+                    sessionId: targetSid,
+                    model: updatedModel,
+                    timestamp: Date.now(),
+                  });
+                }
+              } catch {
+                // Ignore model switch failure
               }
               continue;
             }

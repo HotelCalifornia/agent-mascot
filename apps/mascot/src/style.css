@@ -81,6 +81,40 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.model-pill {
+  position: relative;
+  max-width: 116px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.model-pill:hover {
+  background: rgba(96, 165, 250, 0.22);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #fff;
+}
+
+.model-pill.hidden {
+  display: none;
+}
+
+.model-menu {
+  margin-top: 0;
+  margin-bottom: 6px;
+  max-height: 135px;
 }
 
 .context-ring {

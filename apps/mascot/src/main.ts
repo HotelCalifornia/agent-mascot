@@ -2,7 +2,12 @@ import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { MascotEvent, MascotPromptAction, MascotState } from "@agent-mascot/protocol";
+import type {
+  MascotEvent,
+  MascotModelRef,
+  MascotPromptAction,
+  MascotState,
+} from "@agent-mascot/protocol";
 import { MascotScene } from "./mascot/MascotScene";
 import { subscribeMascotEvents } from "./bridge/eventClient";
 import { renderMarkdown } from "./ui/markdown";
@@ -28,6 +33,8 @@ if (isBubbleMode) {
   const header = bubble.querySelector(".speech-bubble-header") as HTMLDivElement | null;
   const contextRing = document.getElementById("context-ring") as HTMLSpanElement | null;
   const contextRingFill = document.getElementById("context-ring-fill") as SVGCircleElement | null;
+  const modelPill = document.getElementById("model-pill") as HTMLButtonElement | null;
+  const modelMenu = document.getElementById("model-menu") as HTMLDivElement | null;
   const promptActionsEl = document.getElementById("prompt-actions") as HTMLDivElement | null;
   const replyForm = document.getElementById("reply-form") as HTMLFormElement | null;
   const replyInput = document.getElementById("reply-input") as HTMLTextAreaElement | null;
@@ -127,12 +134,86 @@ if (isBubbleMode) {
     title: string;
     detail: string;
     visible: boolean;
+    model?: MascotModelRef | null;
     contextUsage?: { used: number; limit: number } | null;
     promptActions?: MascotPromptAction | null;
   };
 
   let lastKnownUsage: { used: number; limit: number } | null = null;
+  let lastKnownModel: MascotModelRef | null = null;
   let activePromptActions: MascotPromptAction | null = null;
+
+  const updateModelPill = (model?: MascotModelRef | null) => {
+    if (!modelPill) return;
+    if (model && model.id) {
+      lastKnownModel = model;
+    }
+    const effective = lastKnownModel;
+    if (!effective || !effective.id) {
+      modelPill.classList.add("hidden");
+      return;
+    }
+    const display = effective.name || effective.id;
+    modelPill.textContent = display;
+    modelPill.title = `${effective.providerID}/${effective.id}`;
+    modelPill.setAttribute("data-tooltip", `Model: ${display} (click to switch)`);
+    modelPill.classList.remove("hidden");
+  };
+
+  if (modelPill && modelMenu) {
+    modelPill.addEventListener("mousedown", async (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!modelMenu.classList.contains("hidden")) {
+        modelMenu.classList.add("hidden");
+        return;
+      }
+      if (!isTauri()) return;
+      try {
+        const models = await invoke<Array<{ id: string; providerID: string; name?: string }>>(
+          "list_known_models",
+        );
+        if (models.length === 0) return;
+        modelMenu.innerHTML = "";
+        for (const m of models) {
+          const isCurrent =
+            lastKnownModel?.id === m.id &&
+            lastKnownModel?.providerID === m.providerID;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = `command-item${isCurrent ? " active" : ""}`;
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "command-name";
+          nameSpan.textContent = m.name || m.id;
+          const provSpan = document.createElement("span");
+          provSpan.className = "command-desc";
+          provSpan.textContent = m.providerID;
+          btn.appendChild(nameSpan);
+          btn.appendChild(provSpan);
+          btn.addEventListener("mousedown", async (ev) => {
+            if (ev.button !== 0) return;
+            ev.preventDefault();
+            modelMenu.classList.add("hidden");
+            const nextModel: MascotModelRef = {
+              providerID: m.providerID,
+              id: m.id,
+              name: m.name || m.id,
+            };
+            updateModelPill(nextModel);
+            await invoke("switch_session_model", {
+              providerId: m.providerID,
+              modelId: m.id,
+            });
+          });
+          modelMenu.appendChild(btn);
+        }
+        modelMenu.classList.remove("hidden");
+      } catch {
+        // Ignore model list failure
+      }
+    });
+  }
 
   const updateContextRing = (usage?: { used: number; limit: number } | null) => {
     if (!contextRing || !contextRingFill) return;
@@ -220,6 +301,7 @@ if (isBubbleMode) {
       return;
     }
     if (speechTitle) speechTitle.textContent = payload.title;
+    updateModelPill(payload.model);
     updateContextRing(payload.contextUsage);
     renderPromptActions(payload.promptActions);
     if (payload.detail) {
@@ -624,6 +706,7 @@ if (chatBtn) {
         title: "New Message",
         detail: "",
         visible: true,
+        model: null,
       });
     } else {
       bubble.classList.remove("hidden");
@@ -714,6 +797,7 @@ function applyMascotEvent(event: MascotEvent) {
         title,
         detail: cleanDetail,
         visible: true,
+        model: event.model ?? null,
         contextUsage: event.contextUsage ?? null,
         promptActions: event.promptActions ?? null,
       });
@@ -731,6 +815,7 @@ function applyMascotEvent(event: MascotEvent) {
         title: "",
         detail: "",
         visible: false,
+        model: null,
         contextUsage: null,
         promptActions: null,
       });

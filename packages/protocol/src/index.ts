@@ -20,6 +20,12 @@ export interface MascotPromptAction {
   choices: MascotPromptChoice[];
 }
 
+export interface MascotModelRef {
+  providerID: string;
+  id: string;
+  name?: string;
+}
+
 export interface MascotEvent {
   state: MascotState;
   /** Short human-readable label (e.g. tool name or status) */
@@ -32,6 +38,8 @@ export interface MascotEvent {
   sourceEvent?: string;
   /** Optional model URL override when spawning a session window */
   modelUrl?: string;
+  /** Active LLM model for this session */
+  model?: MascotModelRef;
   /** Optional context window usage stats */
   contextUsage?: {
     used: number;
