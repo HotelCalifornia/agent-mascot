@@ -10,11 +10,12 @@
 - **Local HTTP Bridge (`127.0.0.1:47890`):**
   - `GET /health` — liveness check.
   - `POST /event` — routes `MascotEvent` to the matching session window (spawning one if needed).
-  - `GET /replies` — drains queued user replies / `__create__` / `__switch_model__` requests (supports `?prefix=` and `?excludePrefix=` for multi-harness isolation).
+  - `GET /replies` — drains queued user replies / `__create__` / `__switch_model__` / `__switch_agent__` / `__switch_thinking__` requests (supports `?prefix=` and `?excludePrefix=` for multi-harness isolation).
   - `POST /sessions` — updates known OpenCode sessions (preserving `omp:` entries) for the HUD session picker.
   - `POST /sessions/upsert` & `POST /sessions/remove` — registers/removes individual `omp:` sessions.
   - `POST /commands` — updates known OpenCode slash commands for reply-box autocomplete.
   - `POST /models` — updates known LLM models per harness (`?harness=omp` or default `opencode`) for the bubble model switcher.
+  - `POST /agents` — updates known agents/modes per harness (`?harness=omp` or default `opencode`) for the bubble agent/mode switcher.
   - `GET /vroid/callback` — VRoid Hub OAuth PKCE callback.
 
 ## Key Technical Invariants
