@@ -43,6 +43,16 @@ export class VrmController {
   private isSeated = false;
   private seatProgress = 0;
   private baseHipsY: number | null = null;
+  private skirtBones: Array<{
+    bone: THREE.Object3D;
+    restQuat: THREE.Quaternion;
+    localAxis: THREE.Vector3;
+    maxLift: number;
+  }> = [];
+  private skirtChildBones: Array<{
+    bone: THREE.Object3D;
+    restQuat: THREE.Quaternion;
+  }> = [];
 
   private constructor(vrm: VRM) {
     this.vrm = vrm;
@@ -54,6 +64,65 @@ export class VrmController {
     const hips = this.vrm.humanoid?.getNormalizedBoneNode(VRMHumanBoneName.Hips);
     if (hips) {
       this.baseHipsY = hips.position.y;
+    }
+    this.initSkirtBones();
+  }
+
+  private initSkirtBones() {
+    const rawHips = this.vrm.humanoid?.getRawBoneNode(VRMHumanBoneName.Hips);
+    if (!rawHips) return;
+    this.vrm.scene.updateMatrixWorld(true);
+    const hipsPos = new THREE.Vector3();
+    rawHips.getWorldPosition(hipsPos);
+
+    const rootSkirtRe = /^Skirt[_A-Za-z0-9.]+/i;
+    const bonePos = new THREE.Vector3();
+    const boneWorldQuat = new THREE.Quaternion();
+    const liftedRoots = new Set<THREE.Object3D>();
+
+    this.vrm.scene.traverse((obj) => {
+      if (!(obj as THREE.Bone).isBone) return;
+      if (!rootSkirtRe.test(obj.name)) return;
+      // Only control root skirt segments (skip child chain segments like Skirt_Q.L.001)
+      if (obj.parent && rootSkirtRe.test(obj.parent.name)) return;
+
+      obj.getWorldPosition(bonePos);
+      const dx = bonePos.x - hipsPos.x;
+      const dz = bonePos.z - hipsPos.z;
+      const horiz = Math.hypot(dx, dz);
+      if (horiz < 1e-4) return;
+
+      const nx = dx / horiz;
+      const nz = dz / horiz;
+      // Smoothly taper lift from front (nz > 0.6 -> 1.0) through sides (nz = 0 -> ~0.48) to back (nz < -0.55 -> 0)
+      const frontWeight = THREE.MathUtils.clamp((nz + 0.55) / 1.15, 0, 1);
+      if (frontWeight <= 0.01) return;
+
+      // Front bones lift cleanly forward (minimal Z-splay so center seam doesn't pinch); side bones flare outward
+      const splayScale = 1 - 0.65 * frontWeight;
+      const axisScene = new THREE.Vector3(-nz, 0, nx * splayScale).normalize();
+      obj.getWorldQuaternion(boneWorldQuat);
+      const localAxis = axisScene.applyQuaternion(boneWorldQuat.invert()).normalize();
+
+      this.skirtBones.push({
+        bone: obj,
+        restQuat: obj.quaternion.clone(),
+        localAxis,
+        maxLift: 1.38 * frontWeight,
+      });
+      liftedRoots.add(obj);
+    });
+
+    // Also keep child segments of lifted skirt chains from drooping under spring-bone gravity while seated
+    for (const root of liftedRoots) {
+      root.traverse((child) => {
+        if (child !== root && (child as THREE.Bone).isBone) {
+          this.skirtChildBones.push({
+            bone: child,
+            restQuat: child.quaternion.clone(),
+          });
+        }
+      });
     }
   }
 
@@ -312,12 +381,12 @@ export class VrmController {
       this.state === "idle" && this.activeFidget === "lookAtTail";
 
     if (seatP > 0.001) {
-      this.setBoneRotation(VRMHumanBoneName.Hips, -0.24 * hipEnv, 0, 0, k);
-      this.setBoneRotation(VRMHumanBoneName.LeftUpperLeg, -1.24 * legEnv, 0, 0.18 * legEnv, k);
-      this.setBoneRotation(VRMHumanBoneName.RightUpperLeg, -1.24 * legEnv, 0, -0.18 * legEnv, k);
+      this.setBoneRotation(VRMHumanBoneName.Hips, -0.22 * hipEnv, 0, 0, k);
+      this.setBoneRotation(VRMHumanBoneName.LeftUpperLeg, -1.06 * legEnv, 0, 0.18 * legEnv, k);
+      this.setBoneRotation(VRMHumanBoneName.RightUpperLeg, -1.06 * legEnv, 0, -0.18 * legEnv, k);
       const footSwing = seatP >= 0.99 ? Math.sin(t * 2.2) * 0.05 : 0;
-      this.setBoneRotation(VRMHumanBoneName.LeftLowerLeg, 0.08 * legEnv + footSwing, 0, 0, k);
-      this.setBoneRotation(VRMHumanBoneName.RightLowerLeg, 0.08 * legEnv - footSwing, 0, 0, k);
+      this.setBoneRotation(VRMHumanBoneName.LeftLowerLeg, 0.12 * legEnv + footSwing, 0, 0, k);
+      this.setBoneRotation(VRMHumanBoneName.RightLowerLeg, 0.12 * legEnv - footSwing, 0, 0, k);
     } else if (!isLookingAtTail) {
       this.setBoneRotation(VRMHumanBoneName.Hips, 0, 0, 0, k);
       this.setBoneRotation(VRMHumanBoneName.LeftUpperLeg, 0, 0, 0, k);
@@ -556,5 +625,20 @@ export class VrmController {
 
     this.updateExpressions(delta);
     this.vrm.update(delta);
+
+    // Apply seated skirt lift AFTER vrm.update() so springBoneManager doesn't pull the skirt back down through thighs
+    if (legEnv > 0.001) {
+      for (const sb of this.skirtBones) {
+        const deltaQ = new THREE.Quaternion().setFromAxisAngle(
+          sb.localAxis,
+          sb.maxLift * legEnv,
+        );
+        const targetQ = sb.restQuat.clone().multiply(deltaQ);
+        sb.bone.quaternion.slerp(targetQ, legEnv);
+      }
+      for (const cb of this.skirtChildBones) {
+        cb.bone.quaternion.slerp(cb.restQuat, legEnv);
+      }
+    }
   }
 }
