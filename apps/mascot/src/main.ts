@@ -2,7 +2,7 @@ import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { MascotEvent, MascotState } from "@agent-mascot/protocol";
+import type { MascotEvent, MascotPromptAction, MascotState } from "@agent-mascot/protocol";
 import { MascotScene } from "./mascot/MascotScene";
 import { subscribeMascotEvents } from "./bridge/eventClient";
 import { renderMarkdown } from "./ui/markdown";
@@ -28,6 +28,7 @@ if (isBubbleMode) {
   const header = bubble.querySelector(".speech-bubble-header") as HTMLDivElement | null;
   const contextRing = document.getElementById("context-ring") as HTMLSpanElement | null;
   const contextRingFill = document.getElementById("context-ring-fill") as SVGCircleElement | null;
+  const promptActionsEl = document.getElementById("prompt-actions") as HTMLDivElement | null;
   const replyForm = document.getElementById("reply-form") as HTMLFormElement | null;
   const replyInput = document.getElementById("reply-input") as HTMLTextAreaElement | null;
   const commandMenu = document.getElementById("command-menu") as HTMLDivElement | null;
@@ -104,6 +105,7 @@ if (isBubbleMode) {
     detail: string;
     visible: boolean;
     contextUsage?: { used: number; limit: number } | null;
+    promptActions?: MascotPromptAction | null;
   };
 
   let lastKnownUsage: { used: number; limit: number } | null = null;
@@ -131,6 +133,51 @@ if (isBubbleMode) {
     contextRing.classList.remove("hidden");
   };
 
+  const renderPromptActions = (actions?: MascotPromptAction | null) => {
+    if (!promptActionsEl) return;
+    if (!actions || actions.choices.length === 0) {
+      promptActionsEl.innerHTML = "";
+      promptActionsEl.classList.add("hidden");
+      return;
+    }
+    promptActionsEl.innerHTML = "";
+    for (const choice of actions.choices) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "prompt-choice-btn";
+      const labelEl = document.createElement("span");
+      labelEl.className = "prompt-choice-label";
+      labelEl.textContent = choice.label;
+      btn.appendChild(labelEl);
+      if (choice.description) {
+        const descEl = document.createElement("span");
+        descEl.className = "prompt-choice-desc";
+        descEl.textContent = choice.description;
+        btn.appendChild(descEl);
+      }
+      btn.addEventListener("click", async () => {
+        promptActionsEl.classList.add("hidden");
+        if (isTauri()) {
+          await invoke("submit_prompt_action", {
+            actionJson: JSON.stringify({
+              kind: actions.kind,
+              id: actions.id,
+              fieldKey: actions.fieldKey,
+              value: choice.value,
+            }),
+          });
+        }
+        renderBubble({
+          title: "Thinking",
+          detail: `Selected: **${choice.label}**`,
+          visible: true,
+        });
+      });
+      promptActionsEl.appendChild(btn);
+    }
+    promptActionsEl.classList.remove("hidden");
+  };
+
   const renderBubble = (payload: BubbleMsg) => {
     if (!payload.visible) {
       bubble.classList.add("hidden");
@@ -138,6 +185,7 @@ if (isBubbleMode) {
     }
     if (speechTitle) speechTitle.textContent = payload.title;
     updateContextRing(payload.contextUsage);
+    renderPromptActions(payload.promptActions);
     if (payload.detail) {
       speechText.innerHTML = renderMarkdown(payload.detail);
       if (speechContent) speechContent.style.display = "";
@@ -558,6 +606,7 @@ function applyMascotEvent(event: MascotEvent) {
         detail: cleanDetail,
         visible: true,
         contextUsage: event.contextUsage ?? null,
+        promptActions: event.promptActions ?? null,
       });
     } else {
       speechText.innerHTML = renderMarkdown(cleanDetail);
@@ -574,6 +623,7 @@ function applyMascotEvent(event: MascotEvent) {
         detail: "",
         visible: false,
         contextUsage: null,
+        promptActions: null,
       });
     } else {
       bubble.classList.add("hidden");

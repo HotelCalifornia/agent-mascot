@@ -297,6 +297,49 @@ body,
   white-space: nowrap;
 }
 
+.prompt-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.prompt-actions.hidden {
+  display: none;
+}
+
+.prompt-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(96, 165, 250, 0.4);
+  background: rgba(96, 165, 250, 0.14);
+  color: #f3f4f6;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.prompt-choice-btn:hover {
+  background: rgba(96, 165, 250, 0.3);
+  border-color: rgba(96, 165, 250, 0.75);
+}
+
+.prompt-choice-label {
+  font-weight: 600;
+  color: #dbeafe;
+}
+
+.prompt-choice-desc {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
 .reply-input {
   flex: 1;
   min-width: 0;

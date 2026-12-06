@@ -249,6 +249,7 @@ pub fn run() {
             sessions::rename_session,
             sessions::close_session,
             bridge::send_reply,
+            bridge::submit_prompt_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Agent Mascot");

@@ -25,6 +25,8 @@ pub struct BubblePayload {
     pub visible: bool,
     #[serde(default)]
     pub context_usage: Option<crate::bridge::ContextUsage>,
+    #[serde(default)]
+    pub prompt_actions: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -422,6 +424,7 @@ pub async fn update_bubble(
     detail: String,
     visible: bool,
     context_usage: Option<crate::bridge::ContextUsage>,
+    prompt_actions: Option<serde_json::Value>,
     registry: State<'_, Arc<SessionRegistry>>,
 ) -> Result<(), String> {
     if window.label().starts_with("bubble_") {
@@ -433,6 +436,7 @@ pub async fn update_bubble(
         detail,
         visible,
         context_usage,
+        prompt_actions,
     };
 
     {

@@ -7,6 +7,19 @@ export type MascotState =
   | "success"
   | "error";
 
+export interface MascotPromptChoice {
+  label: string;
+  description?: string;
+  value: string;
+}
+
+export interface MascotPromptAction {
+  kind: "form" | "permission";
+  id: string;
+  fieldKey?: string;
+  choices: MascotPromptChoice[];
+}
+
 export interface MascotEvent {
   state: MascotState;
   /** Short human-readable label (e.g. tool name or status) */
@@ -24,6 +37,8 @@ export interface MascotEvent {
     used: number;
     limit: number;
   };
+  /** Optional interactive choices for form/permission prompts */
+  promptActions?: MascotPromptAction;
   /** Epoch ms timestamp */
   timestamp: number;
 }

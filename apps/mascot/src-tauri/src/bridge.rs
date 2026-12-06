@@ -69,6 +69,30 @@ pub async fn send_reply(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn submit_prompt_action(
+    window: tauri::WebviewWindow,
+    action_json: String,
+    queue: State<'_, Arc<ReplyQueue>>,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<(), String> {
+    let parent_label = window
+        .label()
+        .strip_prefix("bubble_")
+        .unwrap_or(window.label());
+    let resolved_sid = registry
+        .session_id_for_label(parent_label)
+        .await
+        .ok_or_else(|| "No session bound to this window yet".to_string())?;
+    queue
+        .push(PendingReply {
+            session_id: format!("__action__:{resolved_sid}"),
+            text: action_json,
+        })
+        .await;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextUsage {
@@ -92,6 +116,8 @@ pub struct MascotEvent {
     pub model_url: Option<String>,
     #[serde(default)]
     pub context_usage: Option<ContextUsage>,
+    #[serde(default)]
+    pub prompt_actions: Option<serde_json::Value>,
     pub timestamp: u64,
 }
 

@@ -2,6 +2,8 @@ import { Plugin } from "@opencode/plugin";
 import {
   DEFAULT_BRIDGE_URL,
   type MascotEvent,
+  type MascotPromptAction,
+  type MascotPromptChoice,
   type MascotState,
 } from "@agent-mascot/protocol";
 
@@ -167,6 +169,7 @@ function mapOpenCodeEvent(event: Record<string, unknown>): MascotEvent | null {
     }
 
     case "permission.asked": {
+      const reqId = typeof data.id === "string" ? data.id : undefined;
       const action = typeof data.action === "string" ? data.action : "permission";
       const resources = Array.isArray(data.resources)
         ? data.resources.filter((r): r is string => typeof r === "string")
@@ -177,17 +180,32 @@ function mapOpenCodeEvent(event: Record<string, unknown>): MascotEvent | null {
       for (const r of resources.slice(0, 4)) {
         lines.push(`- \`${r}\``);
       }
-      return make("asking", lines.join("\n"));
+      const ev = make("asking", lines.join("\n"));
+      if (reqId) {
+        ev.promptActions = {
+          kind: "permission",
+          id: reqId,
+          choices: [
+            { label: "Allow once", value: "once" },
+            { label: "Always allow", value: "always" },
+            { label: "Reject", value: "reject" },
+          ],
+        };
+      }
+      return ev;
     }
 
     case "form.created": {
+      const formId = typeof formObj?.id === "string" ? formObj.id : undefined;
       const title =
         typeof formObj?.title === "string" ? formObj.title : "Input requested";
       const fields = Array.isArray(formObj?.fields)
         ? (formObj.fields as Array<Record<string, unknown>>)
         : [];
       const lines = [`**${title}**`];
+      let promptActions: MascotPromptAction | undefined;
       for (const f of fields.slice(0, 4)) {
+        const fKey = typeof f.key === "string" ? f.key : undefined;
         const fTitle = typeof f.title === "string" ? f.title : "";
         const fDesc = typeof f.description === "string" ? f.description : "";
         if (fTitle) lines.push(fTitle);
@@ -195,16 +213,35 @@ function mapOpenCodeEvent(event: Record<string, unknown>): MascotEvent | null {
         const opts = Array.isArray(f.options)
           ? (f.options as Array<Record<string, unknown>>)
           : [];
-        for (const opt of opts.slice(0, 5)) {
+        const choices: MascotPromptChoice[] = [];
+        for (const opt of opts.slice(0, 6)) {
           const label = typeof opt.label === "string" ? opt.label : "";
-          const desc = typeof opt.description === "string" ? opt.description : "";
+          const value = typeof opt.value === "string" ? opt.value : label;
+          const desc = typeof opt.description === "string" ? opt.description : undefined;
           if (label) {
-            lines.push(desc ? `- **${label}** — ${desc}` : `- **${label}**`);
+            choices.push({ label, description: desc, value });
           }
         }
+        if (formId && fKey && choices.length > 0 && !promptActions) {
+          promptActions = {
+            kind: "form",
+            id: formId,
+            fieldKey: fKey,
+            choices,
+          };
+        }
       }
-      return make("asking", lines.join("\n"));
+      const ev = make("asking", lines.join("\n"));
+      if (promptActions) {
+        ev.promptActions = promptActions;
+      }
+      return ev;
     }
+
+    case "form.replied":
+    case "form.cancelled":
+    case "permission.replied":
+      return make("thinking", "Thinking...");
 
     case "session.tool.failed":
     case "session.step.failed":
@@ -470,6 +507,33 @@ export default Plugin.define({
                 }
               } catch {
                 // Ignore create failure
+              }
+              continue;
+            }
+            if (reply.sessionId.startsWith("__action__:") && reply.text) {
+              const targetSid = reply.sessionId.slice("__action__:".length);
+              try {
+                const act = JSON.parse(reply.text) as {
+                  kind: "form" | "permission";
+                  id: string;
+                  fieldKey?: string;
+                  value: string;
+                };
+                if (act.kind === "form" && act.id && act.fieldKey) {
+                  await ctx.session.form.reply({
+                    sessionID: targetSid,
+                    formID: act.id,
+                    answer: { [act.fieldKey]: act.value },
+                  } as never);
+                } else if (act.kind === "permission" && act.id) {
+                  await ctx.permission.reply({
+                    sessionID: targetSid,
+                    requestID: act.id,
+                    reply: act.value as "once" | "always" | "reject",
+                  } as never);
+                }
+              } catch {
+                // Ignore action reply failure
               }
               continue;
             }
