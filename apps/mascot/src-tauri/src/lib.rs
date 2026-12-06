@@ -214,8 +214,14 @@ pub fn run() {
                     _ => {}
                 });
 
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
+            let tray_icon = tauri::include_image!("icons/tray-icon.png");
+            #[cfg(target_os = "macos")]
+            {
+                tray_builder = tray_builder.icon_templated(tray_icon);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                tray_builder = tray_builder.icon(tray_icon);
             }
             let _ = tray_builder.build(app);
 
