@@ -1,6 +1,8 @@
-# Agent Mascot
-
-A transparent, always-on-top 3D desktop mascot for [OpenCode](https://opencode.ai) built with **Tauri v2**, **Three.js**, and **VRM 1.0** (`@pixiv/three-vrm`).
+<div align="center">
+  <img src="apps/mascot/src-tauri/icons/128x128@2x.png" width="128" height="128" alt="Agent Mascot icon" />
+  <h1>Agent Mascot</h1>
+  <p>A transparent, always-on-top 3D desktop mascot for <a href="https://opencode.ai">OpenCode</a> built with <strong>Tauri v2</strong>, <strong>Three.js</strong>, and <strong>VRM 1.0</strong> (<code>@pixiv/three-vrm</code>).</p>
+</div>
 
 Each active OpenCode session gets its own floating desktop avatar that reacts live to agent states (thinking, typing/working, speaking, asking, success, error), tracks your mouse cursor across the screen when idle, performs idle fidget animations, and displays streaming Markdown responses in a movable companion bubble with a reply input box.
 
