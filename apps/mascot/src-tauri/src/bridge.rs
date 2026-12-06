@@ -340,11 +340,19 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
             ),
         }
     } else if method == "POST" && path == "/models" {
+        let mut harness = "opencode".to_string();
+        for pair in query.split('&').filter(|s| !s.is_empty()) {
+            if let Some((k, v)) = pair.split_once('=') {
+                if k == "harness" && !v.is_empty() {
+                    harness = urlencoding_decode(v);
+                }
+            }
+        }
         let json_body = req.split("\r\n\r\n").nth(1).unwrap_or("").trim();
         match serde_json::from_str::<Vec<crate::sessions::KnownModel>>(json_body) {
             Ok(list) => {
                 let registry = app.state::<std::sync::Arc<SessionRegistry>>();
-                registry.set_known_models(list).await;
+                registry.set_known_models(&harness, list).await;
                 ("200 OK", r#"{"ok":true}"#.to_string())
             }
             Err(_) => (

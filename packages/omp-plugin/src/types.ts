@@ -1,3 +1,10 @@
+export interface OmpModelInfo {
+  id: string;
+  provider?: string;
+  providerID?: string;
+  name?: string;
+}
+
 export interface OmpContextUsage {
   tokens?: number;
   contextWindow?: number;
@@ -8,6 +15,11 @@ export interface OmpContextUsage {
 export interface OmpExtensionContext {
   cwd?: string;
   sessionId?: string;
+  model?: OmpModelInfo;
+  models?: {
+    current?: () => OmpModelInfo | undefined;
+    list?: () => OmpModelInfo[];
+  };
   getContextUsage?: () => OmpContextUsage | undefined;
   newSession?: () => Promise<void> | void;
   compact?: () => Promise<void> | void;
@@ -20,6 +32,7 @@ export type OmpEventHandler = (
 
 export interface OmpExtensionAPI {
   on: (eventName: string, handler: OmpEventHandler) => void;
+  setModel?: (model: OmpModelInfo) => Promise<void> | void;
   sendUserMessage?: (
     text: string,
     options?: { deliverAs?: "steer" | "followUp" | string },

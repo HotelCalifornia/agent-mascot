@@ -62,7 +62,7 @@ pub struct SessionRegistry {
     bubble_create_lock: Mutex<()>,
     known_sessions: Mutex<Vec<KnownSession>>,
     known_commands: Mutex<Vec<KnownCommand>>,
-    known_models: Mutex<Vec<KnownModel>>,
+    known_models: Mutex<HashMap<String, Vec<KnownModel>>>,
     dismissed_sessions: Mutex<HashSet<String>>,
     dismissed_path: Option<PathBuf>,
     active_harnesses: Mutex<HashMap<String, Instant>>,
@@ -89,7 +89,7 @@ impl SessionRegistry {
             bubble_create_lock: Mutex::new(()),
             known_sessions: Mutex::new(Vec::new()),
             known_commands: Mutex::new(Vec::new()),
-            known_models: Mutex::new(Vec::new()),
+            known_models: Mutex::new(HashMap::new()),
             dismissed_sessions: Mutex::new(dismissed),
             dismissed_path: Some(dismissed_path),
             active_harnesses: Mutex::new(HashMap::new()),
@@ -126,12 +126,19 @@ impl SessionRegistry {
         self.known_commands.lock().await.clone()
     }
 
-    pub async fn set_known_models(&self, list: Vec<KnownModel>) {
-        *self.known_models.lock().await = list;
+    pub async fn set_known_models(&self, harness: &str, list: Vec<KnownModel>) {
+        self.known_models
+            .lock()
+            .await
+            .insert(harness.to_string(), list);
     }
 
-    pub async fn get_known_models(&self) -> Vec<KnownModel> {
-        self.known_models.lock().await.clone()
+    pub async fn get_known_models(&self, harness: &str) -> Vec<KnownModel> {
+        let map = self.known_models.lock().await;
+        if let Some(list) = map.get(harness) {
+            return list.clone();
+        }
+        map.values().next().cloned().unwrap_or_default()
     }
 
     pub async fn set_known_sessions(&self, list: Vec<KnownSession>) {
@@ -429,9 +436,20 @@ pub async fn list_known_commands(
 
 #[tauri::command]
 pub async fn list_known_models(
+    window: WebviewWindow,
     registry: State<'_, Arc<SessionRegistry>>,
 ) -> Result<Vec<KnownModel>, String> {
-    Ok(registry.get_known_models().await)
+    let parent_label = window
+        .label()
+        .strip_prefix("bubble_")
+        .unwrap_or(window.label());
+    let sid = registry.session_id_for_label(parent_label).await;
+    let harness = if sid.as_deref().is_some_and(|s| s.starts_with("omp:")) {
+        "omp"
+    } else {
+        "opencode"
+    };
+    Ok(registry.get_known_models(harness).await)
 }
 
 #[tauri::command]

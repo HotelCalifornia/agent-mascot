@@ -2,9 +2,14 @@ import path from "node:path";
 import {
   DEFAULT_BRIDGE_URL,
   type MascotEvent,
+  type MascotModelRef,
   type MascotState,
 } from "@agent-mascot/protocol";
-import type { OmpExtensionAPI, OmpExtensionContext } from "./types.js";
+import type {
+  OmpExtensionAPI,
+  OmpExtensionContext,
+  OmpModelInfo,
+} from "./types.js";
 
 function formatToolAction(toolName?: string): string {
   if (!toolName) return "Working...";
@@ -55,12 +60,22 @@ function resolveContextUsage(
   return undefined;
 }
 
+function toMascotModelRef(m?: OmpModelInfo): MascotModelRef | undefined {
+  if (!m?.id) return undefined;
+  return {
+    providerID: m.providerID ?? m.provider ?? "omp",
+    id: m.id,
+    name: m.name || m.id,
+  };
+}
+
 export default function agentMascotExtension(pi: OmpExtensionAPI) {
   const endpoint = process.env.AGENT_MASCOT_ENDPOINT || DEFAULT_BRIDGE_URL;
   let sessionId = `omp:${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   let sessionTitle = `omp (${path.basename(process.cwd())})`;
   let textBuffer = "";
   let lastContextUsage: { used: number; limit: number } | undefined;
+  let lastModel: MascotModelRef | undefined;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let stopped = false;
 
@@ -77,6 +92,7 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
       sessionId,
       toolName,
       sourceEvent,
+      model: lastModel,
       contextUsage: lastContextUsage,
       timestamp: Date.now(),
     };
@@ -115,6 +131,27 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
     }
   };
 
+  const syncModels = async (ctx: OmpExtensionContext) => {
+    try {
+      const list = ctx.models?.list?.() ?? [];
+      if (list.length === 0) return;
+      const payload = list
+        .filter((m) => typeof m.id === "string")
+        .map((m) => ({
+          id: m.id,
+          providerID: m.providerID ?? m.provider ?? "omp",
+          name: m.name || m.id,
+        }));
+      await fetch(`${endpoint}/models?harness=omp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // Ignore
+    }
+  };
+
   const startReplyPolling = (ctx: OmpExtensionContext) => {
     if (pollTimer) return;
     pollTimer = setInterval(async () => {
@@ -133,6 +170,35 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
             await ctx.newSession?.();
             await upsertSession();
             await pushToMascot("idle", undefined, "session_start");
+            continue;
+          }
+          if (reply.sessionId === `__switch_model__:${sessionId}` && reply.text) {
+            try {
+              const ref = JSON.parse(reply.text) as {
+                providerID: string;
+                id: string;
+              };
+              const list = ctx.models?.list?.() ?? [];
+              const found = list.find(
+                (m) =>
+                  m.id === ref.id &&
+                  (m.providerID ?? m.provider ?? "omp") === ref.providerID,
+              );
+              const target: OmpModelInfo = found ?? {
+                id: ref.id,
+                provider: ref.providerID,
+                providerID: ref.providerID,
+              };
+              await pi.setModel?.(target);
+              lastModel = toMascotModelRef(target) ?? {
+                providerID: ref.providerID,
+                id: ref.id,
+                name: ref.id,
+              };
+              await pushToMascot("idle", undefined, "model_switched");
+            } catch {
+              // Ignore model switch failure
+            }
             continue;
           }
           if (reply.sessionId === `__rename__:${sessionId}` && reply.text) {
@@ -173,7 +239,10 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
       sessionTitle = `omp (${path.basename(ctx.cwd)})`;
     }
     lastContextUsage = resolveContextUsage(ctx) ?? lastContextUsage;
+    lastModel =
+      toMascotModelRef(ctx.models?.current?.() ?? ctx.model) ?? lastModel;
     await upsertSession();
+    await syncModels(ctx);
     await pushToMascot("idle", undefined, "session_start");
     startReplyPolling(ctx);
   });
@@ -244,11 +313,15 @@ export default function agentMascotExtension(pi: OmpExtensionAPI) {
 
   pi.on("turn_end", async (_event, ctx) => {
     lastContextUsage = resolveContextUsage(ctx) ?? lastContextUsage;
+    lastModel =
+      toMascotModelRef(ctx.models?.current?.() ?? ctx.model) ?? lastModel;
     await pushToMascot("idle", textBuffer || undefined, "turn_end");
   });
 
   pi.on("agent_end", async (_event, ctx) => {
     lastContextUsage = resolveContextUsage(ctx) ?? lastContextUsage;
+    lastModel =
+      toMascotModelRef(ctx.models?.current?.() ?? ctx.model) ?? lastModel;
     await pushToMascot("idle", textBuffer || undefined, "agent_end");
   });
 
