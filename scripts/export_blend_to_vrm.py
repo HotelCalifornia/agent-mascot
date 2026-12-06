@@ -112,6 +112,48 @@ def setup_vrm_for_armature(arm_obj, title, author="bruce5800"):
                 break
 
 
+def rewire_custom_npr_materials():
+    """Convert custom Blender NPR node groups (e.g. CL_Cel/CL_Hybrid) to standard Principled BSDF so VRM export preserves textures."""
+    for mat in bpy.data.materials:
+        if not mat.use_nodes or not mat.node_tree:
+            continue
+        nt = mat.node_tree
+        has_custom_group = any(
+            n.type == "GROUP"
+            and n.node_tree
+            and (n.node_tree.name.startswith("CL_") or "mmd" in n.node_tree.name.lower())
+            for n in nt.nodes
+        )
+        mmd_tex = nt.nodes.get("mmd_base_tex")
+        if not has_custom_group and not (mat.name.startswith("OL_MI_") and mmd_tex):
+            continue
+
+        out = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
+        if not out:
+            out = nt.nodes.new("ShaderNodeOutputMaterial")
+
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        if "Roughness" in bsdf.inputs:
+            bsdf.inputs["Roughness"].default_value = 0.95
+        if "Specular IOR Level" in bsdf.inputs:
+            bsdf.inputs["Specular IOR Level"].default_value = 0.05
+
+        if mat.name.startswith("OL_MI_"):
+            mat.use_backface_culling = True
+            bsdf.inputs["Base Color"].default_value = (0.10, 0.06, 0.06, 1.0)
+        elif mmd_tex and mmd_tex.type == "TEX_IMAGE" and mmd_tex.image:
+            nt.links.new(mmd_tex.outputs["Color"], bsdf.inputs["Base Color"])
+            if mat.name in ("MI_Lash", "MI_Brow", "MI_FX", "MI_MouthLine"):
+                nt.links.new(mmd_tex.outputs["Alpha"], bsdf.inputs["Alpha"])
+                mat.blend_method = "CLIP"
+        else:
+            bsdf.inputs["Base Color"].default_value = (0.9, 0.9, 0.9, 1.0)
+
+        for link in list(out.inputs["Surface"].links):
+            nt.links.remove(link)
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+
 def convert_model(blend_path, out_vrm_path, title):
     print(f"\n==========================================")
     print(f"Converting: {blend_path}")
@@ -124,6 +166,8 @@ def convert_model(blend_path, out_vrm_path, title):
     for obj in list(bpy.data.objects):
         if obj.type == "MESH" and obj.hide_render and len(obj.data.materials) == 0:
             bpy.data.objects.remove(obj, do_unlink=True)
+
+    rewire_custom_npr_materials()
 
     arm_obj = None
     for obj in bpy.data.objects:
