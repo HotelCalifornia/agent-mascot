@@ -142,10 +142,42 @@ if (isBubbleMode) {
     promptActions?: MascotPromptAction | null;
   };
 
+  type KnownAgentItem = {
+    id: string;
+    name?: string;
+    description?: string;
+    color?: string;
+  };
+
   let lastKnownUsage: { used: number; limit: number } | null = null;
   let lastKnownModel: MascotModelRef | null = null;
   let lastKnownAgent: string | null = null;
+  let knownAgentsCache: KnownAgentItem[] = [];
   let activePromptActions: MascotPromptAction | null = null;
+
+  const applyAgentPillColor = (color?: string) => {
+    if (!agentPill) return;
+    if (color && CSS.supports("color", color)) {
+      agentPill.style.borderColor = `color-mix(in srgb, ${color} 55%, transparent)`;
+      agentPill.style.backgroundColor = `color-mix(in srgb, ${color} 18%, transparent)`;
+      agentPill.style.color = `color-mix(in srgb, ${color} 35%, #ffffff)`;
+    } else {
+      agentPill.style.borderColor = "";
+      agentPill.style.backgroundColor = "";
+      agentPill.style.color = "";
+    }
+  };
+
+  const refreshKnownAgents = async () => {
+    if (!isTauri()) return [] as KnownAgentItem[];
+    try {
+      const agents = await invoke<KnownAgentItem[]>("list_known_agents");
+      knownAgentsCache = agents;
+      return agents;
+    } catch {
+      return knownAgentsCache;
+    }
+  };
 
   const updateAgentPill = (agent?: string | null) => {
     if (!agentPill) return;
@@ -157,10 +189,21 @@ if (isBubbleMode) {
       agentPill.classList.add("hidden");
       return;
     }
-    agentPill.textContent = effective;
+    const matched = knownAgentsCache.find((a) => a.id === effective);
+    agentPill.textContent = matched?.name || effective;
     agentPill.title = effective;
-    agentPill.setAttribute("data-tooltip", `Agent: ${effective} (click to switch)`);
+    agentPill.setAttribute("data-tooltip", `Agent: ${matched?.name || effective} (click to switch)`);
+    applyAgentPillColor(matched?.color);
     agentPill.classList.remove("hidden");
+    if (!matched && isTauri()) {
+      void refreshKnownAgents().then((list) => {
+        const found = list.find((a) => a.id === lastKnownAgent);
+        if (found) {
+          agentPill.textContent = found.name || found.id;
+          applyAgentPillColor(found.color);
+        }
+      });
+    }
   };
 
   if (agentPill && agentMenu) {
@@ -175,22 +218,20 @@ if (isBubbleMode) {
       }
       if (!isTauri()) return;
       try {
-        const agents = await invoke<Array<{ id: string; name?: string; description?: string }>>(
-          "list_known_agents",
-        );
+        const agents = await refreshKnownAgents();
         if (agents.length === 0) return;
         agentMenu.innerHTML = "";
 
-        const appendAgentBtn = (
-          a: { id: string; name?: string; description?: string },
-          isCurrent: boolean,
-        ) => {
+        const appendAgentBtn = (a: KnownAgentItem, isCurrent: boolean) => {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = `command-item${isCurrent ? " active" : ""}`;
           const nameSpan = document.createElement("span");
           nameSpan.className = "command-name";
           nameSpan.textContent = a.name || a.id;
+          if (a.color && CSS.supports("color", a.color)) {
+            nameSpan.style.color = `color-mix(in srgb, ${a.color} 45%, #ffffff)`;
+          }
           const descSpan = document.createElement("span");
           descSpan.className = "command-desc";
           descSpan.textContent = a.description || "";

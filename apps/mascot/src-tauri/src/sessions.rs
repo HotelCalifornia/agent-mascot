@@ -66,6 +66,8 @@ pub struct KnownAgent {
     pub name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub color: Option<String>,
 }
 
 pub struct SessionRegistry {

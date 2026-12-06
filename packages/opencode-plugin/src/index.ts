@@ -524,8 +524,8 @@ export default Plugin.define({
       }
       try {
         const rawAgents = (await ctx.agent.list()) as unknown as
-          | Array<{ id?: string; name?: string; description?: string; mode?: string; hidden?: boolean }>
-          | { data?: Array<{ id?: string; name?: string; description?: string; mode?: string; hidden?: boolean }> };
+          | Array<{ id?: string; name?: string; description?: string; color?: string; mode?: string; hidden?: boolean }>
+          | { data?: Array<{ id?: string; name?: string; description?: string; color?: string; mode?: string; hidden?: boolean }> };
         const agents = Array.isArray(rawAgents)
           ? rawAgents
           : Array.isArray(rawAgents?.data)
@@ -537,6 +537,7 @@ export default Plugin.define({
             id: (a.id || a.name)!,
             name: a.name || a.id!,
             description: a.description || "",
+            color: typeof a.color === "string" && a.color ? a.color : undefined,
           }));
         await fetch(`${endpoint}/agents`, {
           method: "POST",
