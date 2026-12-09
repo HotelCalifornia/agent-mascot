@@ -18,6 +18,27 @@ struct DragSyncState {
     independent: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
+#[cfg(target_os = "macos")]
+fn set_macos_child_window(
+    parent: &tauri::WebviewWindow,
+    child: &tauri::WebviewWindow,
+    attach: bool,
+) {
+    if let (Ok(p_ns), Ok(c_ns)) = (parent.ns_window(), child.ns_window()) {
+        use objc2::msg_send;
+        unsafe {
+            let p_obj = p_ns as *mut objc2::runtime::AnyObject;
+            let c_obj = c_ns as *mut objc2::runtime::AnyObject;
+            if attach {
+                // NSWindowAbove = 1
+                let _: () = msg_send![p_obj, addChildWindow: c_obj, ordered: 1isize];
+            } else {
+                let _: () = msg_send![p_obj, removeChildWindow: c_obj];
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn start_mascot_drag(
     window: tauri::WebviewWindow,
@@ -32,11 +53,27 @@ fn start_mascot_drag(
     }
     if let Ok(mut set) = drag_state.independent.lock() {
         if independent {
-            set.insert(label);
+            set.insert(label.clone());
         } else {
             set.remove(&label);
         }
     }
+
+    #[cfg(target_os = "macos")]
+    {
+        let win_clone = window.clone();
+        let bubble_label = format!("bubble_{label}");
+        let _ = window.run_on_main_thread(move || {
+            if let Some(bwin) = win_clone.app_handle().get_webview_window(&bubble_label) {
+                let attach = !independent && bwin.is_visible().unwrap_or(false);
+                set_macos_child_window(&win_clone, &bwin, attach);
+            }
+            let _ = win_clone.start_dragging();
+        });
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
     window.start_dragging().map_err(|e| e.to_string())
 }
 
@@ -345,8 +382,10 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Moved(new_pos) = event {
+        .on_window_event(|_window, _event| {
+            #[cfg(not(target_os = "macos"))]
+            if let tauri::WindowEvent::Moved(new_pos) = _event {
+                let window = _window;
                 let label = window.label();
                 if label.starts_with("bubble_") {
                     return;
