@@ -233,6 +233,31 @@ impl SessionRegistry {
         }
     }
 
+    pub async fn close_or_hide_window(&self, app: &AppHandle, label: &str) {
+        let bubble_label = format!("bubble_{label}");
+        if label == "main" {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.hide();
+            }
+            if let Some(bwin) = app.get_webview_window(&bubble_label) {
+                let _ = bwin.hide();
+            }
+            return;
+        }
+
+        {
+            let mut sessions = self.sessions.lock().await;
+            sessions.retain(|_, entry| entry.label != label);
+        }
+
+        if let Some(bwin) = app.get_webview_window(&bubble_label) {
+            let _ = bwin.close();
+        }
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.close();
+        }
+    }
+
     pub async fn unbind_and_remove_session(&self, app: &AppHandle, session_id: &str) {
         {
             let mut dismissed = self.dismissed_sessions.lock().await;
@@ -557,6 +582,16 @@ pub async fn close_session(
             text: session_id,
         })
         .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn close_mascot_window(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    registry: State<'_, Arc<SessionRegistry>>,
+) -> Result<(), String> {
+    registry.close_or_hide_window(&app, window.label()).await;
     Ok(())
 }
 

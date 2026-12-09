@@ -264,6 +264,7 @@ pub fn run() {
             sessions::create_new_session,
             sessions::rename_session,
             sessions::close_session,
+            sessions::close_mascot_window,
             bridge::send_reply,
             bridge::submit_prompt_action,
             bridge::switch_session_model,

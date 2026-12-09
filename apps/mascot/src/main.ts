@@ -789,6 +789,7 @@ const fileInput = document.getElementById("vrm-file-input") as HTMLInputElement;
 const dragHandle = document.getElementById("drag-handle") as HTMLButtonElement;
 const chatBtn = document.getElementById("chat-btn") as HTMLButtonElement | null;
 const sessionsBtn = document.getElementById("sessions-btn") as HTMLButtonElement | null;
+const mascotCloseBtn = document.getElementById("mascot-close-btn") as HTMLButtonElement | null;
 const sessionsModal = document.getElementById("sessions-modal") as HTMLDivElement | null;
 const sessionsClose = document.getElementById("sessions-close") as HTMLButtonElement | null;
 const sessionNewBtn = document.getElementById("session-new-btn") as HTMLButtonElement | null;
@@ -984,6 +985,15 @@ if (chatBtn) {
     } else {
       bubble.classList.remove("hidden");
       replyInput?.focus();
+    }
+  });
+}
+
+if (mascotCloseBtn) {
+  mascotCloseBtn.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    if (isTauri()) {
+      await invoke("close_mascot_window");
     }
   });
 }
