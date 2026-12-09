@@ -269,16 +269,12 @@ impl SessionRegistry {
 
     pub async fn route_event(&self, app: &AppHandle, event: MascotEvent) {
         let Some(session_id) = event.session_id.clone().filter(|s| !s.is_empty()) else {
-            if let Some(main_win) = app.get_webview_window("main") {
-                let _ = main_win.emit("mascot://state", &event);
-            }
+            let _ = app.emit_to("main", "mascot://state", &event);
             return;
         };
 
         let label = self.ensure_window_for_session(app, &session_id, &event).await;
-        if let Some(win) = app.get_webview_window(&label) {
-            let _ = win.emit("mascot://state", &event);
-        }
+        let _ = app.emit_to(&label, "mascot://state", &event);
     }
 
     async fn ensure_window_for_session(
@@ -710,7 +706,7 @@ pub async fn update_bubble(
 
     if let Some(bwin) = app.get_webview_window(&bubble_label) {
         let _ = bwin.show();
-        let _ = bwin.emit("mascot://bubble", &payload);
+        let _ = app.emit_to(&bubble_label, "mascot://bubble", &payload);
         return Ok(());
     }
 
@@ -741,7 +737,7 @@ pub async fn update_bubble(
     .build()
     {
         crate::configure_macos_overlay_window(&bwin);
-        let _ = bwin.emit("mascot://bubble", &payload);
+        let _ = app.emit_to(&bubble_label, "mascot://bubble", &payload);
     }
 
     Ok(())
