@@ -751,7 +751,18 @@ pub async fn update_bubble(
     let (bx, by) = if let (Ok(pos), Ok(scale)) = (window.outer_position(), window.scale_factor()) {
         let mx = pos.x as f64 / scale;
         let my = pos.y as f64 / scale;
-        ((mx - 10.0).max(16.0), (my - bubble_h - 8.0).max(36.0))
+        let (min_x, min_y, max_x, max_y) = if let Ok(Some(mon)) = window.current_monitor() {
+            let wa = mon.work_area();
+            let ms = mon.scale_factor();
+            let wx = wa.position.x as f64 / ms;
+            let wy = wa.position.y as f64 / ms;
+            let ww = wa.size.width as f64 / ms;
+            let wh = wa.size.height as f64 / ms;
+            (wx + 8.0, wy + 8.0, (wx + ww - bubble_w - 8.0).max(wx + 8.0), (wy + wh - bubble_h - 8.0).max(wy + 8.0))
+        } else {
+            (16.0, 36.0, f64::MAX, f64::MAX)
+        };
+        ((mx - 10.0).clamp(min_x, max_x), (my - bubble_h - 8.0).clamp(min_y, max_y))
     } else {
         (100.0, 100.0)
     };

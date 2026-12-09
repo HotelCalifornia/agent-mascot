@@ -12,6 +12,66 @@ struct GlobalCursor {
     y: f64,
 }
 
+fn ensure_windows_on_screen(app: &tauri::AppHandle) {
+    let Ok(monitors) = app.available_monitors() else {
+        return;
+    };
+    if monitors.is_empty() {
+        return;
+    }
+    let Some(primary) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| monitors.first().cloned())
+    else {
+        return;
+    };
+    let p_work = primary.work_area();
+
+    for (_label, win) in app.webview_windows() {
+        if !win.is_visible().unwrap_or(false) {
+            continue;
+        }
+        let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) else {
+            continue;
+        };
+        let wx = pos.x;
+        let wy = pos.y;
+        let ww = size.width as i32;
+        let wh = size.height as i32;
+        if ww <= 0 || wh <= 0 {
+            continue;
+        }
+
+        let on_any_monitor = monitors.iter().any(|m| {
+            let wa = m.work_area();
+            let mx1 = wa.position.x;
+            let my1 = wa.position.y;
+            let mx2 = mx1 + wa.size.width as i32;
+            let my2 = my1 + wa.size.height as i32;
+
+            let overlap_w = (wx + ww).min(mx2) - wx.max(mx1);
+            let overlap_h = (wy + wh).min(my2) - wy.max(my1);
+            overlap_w >= 48 && overlap_h >= 48
+        });
+
+        if !on_any_monitor {
+            let min_x = p_work.position.x;
+            let max_x = (p_work.position.x + p_work.size.width as i32 - ww).max(min_x);
+            let min_y = p_work.position.y;
+            let max_y = (p_work.position.y + p_work.size.height as i32 - wh).max(min_y);
+
+            let nx = wx.clamp(min_x, max_x);
+            let ny = wy.clamp(min_y, max_y);
+            let win_clone = win.clone();
+            let _ = app.run_on_main_thread(move || {
+                let _ = win_clone.set_position(tauri::PhysicalPosition::new(nx, ny));
+            });
+        }
+    }
+}
+
 async fn run_global_cursor_tracker(app: tauri::AppHandle) {
     let mut last_pos = tauri::PhysicalPosition::new(-999.0, -999.0);
     let mut interval = tokio::time::interval(std::time::Duration::from_millis(33)); // ~30 fps
@@ -240,6 +300,15 @@ pub fn run() {
             let cursor_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 run_global_cursor_tracker(cursor_handle).await;
+            });
+
+            let screen_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+                loop {
+                    interval.tick().await;
+                    ensure_windows_on_screen(&screen_handle);
+                }
             });
 
             tauri::async_runtime::spawn(async move {
