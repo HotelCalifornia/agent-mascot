@@ -697,7 +697,7 @@ if (isBubbleMode) {
       header.addEventListener("mousedown", (e) => {
         if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
         e.preventDefault();
-        void win.startDragging();
+        void invoke("start_bubble_drag");
       });
     }
     if (speechClose) {

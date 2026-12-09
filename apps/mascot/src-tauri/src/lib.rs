@@ -77,6 +77,30 @@ fn start_mascot_drag(
     window.start_dragging().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn start_bubble_drag(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let win_clone = window.clone();
+        let parent_label = window
+            .label()
+            .strip_prefix("bubble_")
+            .map(|s| s.to_string());
+        let _ = window.run_on_main_thread(move || {
+            if let Some(plabel) = parent_label {
+                if let Some(pwin) = win_clone.app_handle().get_webview_window(&plabel) {
+                    set_macos_child_window(&pwin, &win_clone, false);
+                }
+            }
+            let _ = win_clone.start_dragging();
+        });
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
 fn ensure_windows_on_screen(app: &tauri::AppHandle) {
     let Ok(monitors) = app.available_monitors() else {
         return;
@@ -422,6 +446,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             start_mascot_drag,
+            start_bubble_drag,
             vroid::vroid_get_status,
             vroid::vroid_configure,
             vroid::vroid_start_auth,
