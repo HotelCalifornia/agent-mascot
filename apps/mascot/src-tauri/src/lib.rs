@@ -12,6 +12,34 @@ struct GlobalCursor {
     y: f64,
 }
 
+#[derive(Default)]
+struct DragSyncState {
+    last_pos: std::sync::Mutex<std::collections::HashMap<String, tauri::PhysicalPosition<i32>>>,
+    independent: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+#[tauri::command]
+fn start_mascot_drag(
+    window: tauri::WebviewWindow,
+    drag_state: tauri::State<'_, DragSyncState>,
+    independent: bool,
+) -> Result<(), String> {
+    let label = window.label().to_string();
+    if let Ok(pos) = window.outer_position() {
+        if let Ok(mut map) = drag_state.last_pos.lock() {
+            map.insert(label.clone(), pos);
+        }
+    }
+    if let Ok(mut set) = drag_state.independent.lock() {
+        if independent {
+            set.insert(label);
+        } else {
+            set.remove(&label);
+        }
+    }
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
 fn ensure_windows_on_screen(app: &tauri::AppHandle) {
     let Ok(monitors) = app.available_monitors() else {
         return;
@@ -163,6 +191,7 @@ pub fn run() {
 
             let handle = app.handle().clone();
             let registry = sessions::SessionRegistry::new(&handle);
+            app.manage(DragSyncState::default());
             app.manage(vroid::VroidState::load(&handle));
             app.manage(registry.clone());
             app.manage(bridge::ReplyQueue::new());
@@ -316,7 +345,44 @@ pub fn run() {
             });
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Moved(new_pos) = event {
+                let label = window.label();
+                if label.starts_with("bubble_") {
+                    return;
+                }
+                let app = window.app_handle();
+                let drag_state = app.state::<DragSyncState>();
+                let prev_pos = drag_state
+                    .last_pos
+                    .lock()
+                    .ok()
+                    .and_then(|mut map| map.insert(label.to_string(), *new_pos));
+                let is_independent = drag_state
+                    .independent
+                    .lock()
+                    .map(|set| set.contains(label))
+                    .unwrap_or(false);
+
+                if let Some(prev) = prev_pos {
+                    let dx = new_pos.x - prev.x;
+                    let dy = new_pos.y - prev.y;
+                    if (dx != 0 || dy != 0) && !is_independent {
+                        let bubble_label = format!("bubble_{label}");
+                        if let Some(bwin) = app.get_webview_window(&bubble_label) {
+                            if let Ok(bpos) = bwin.outer_position() {
+                                let _ = bwin.set_position(tauri::PhysicalPosition::new(
+                                    bpos.x + dx,
+                                    bpos.y + dy,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            start_mascot_drag,
             vroid::vroid_get_status,
             vroid::vroid_configure,
             vroid::vroid_start_auth,
