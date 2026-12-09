@@ -998,19 +998,19 @@ if (mascotCloseBtn) {
   });
 }
 
-// Window dragging via HUD handle or Shift+Left-drag (linked with bubble) / Option+Left-drag (mascot only)
+// Window dragging via HUD handle or Shift+Left-drag (linked with bubble) / Ctrl+Left-drag (mascot only)
 if (isTauri()) {
   dragHandle.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    void invoke("start_mascot_drag", { independent: e.altKey });
+    void invoke("start_mascot_drag", { independent: e.ctrlKey });
   });
 
   canvas.addEventListener("mousedown", (e) => {
-    if (e.button === 0 && (e.shiftKey || e.altKey)) {
+    if (e.button === 0 && (e.shiftKey || e.ctrlKey)) {
       e.preventDefault();
       e.stopPropagation();
-      void invoke("start_mascot_drag", { independent: e.altKey });
+      void invoke("start_mascot_drag", { independent: e.ctrlKey });
     }
   });
 }
